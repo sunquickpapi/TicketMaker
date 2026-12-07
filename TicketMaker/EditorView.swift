@@ -1,0 +1,670 @@
+import UIKit
+import SwiftUI
+import PhotosUI
+import VisionKit
+
+/// Fill-in screen for the chosen style: receipt → details → look → save/share.
+struct EditorView: View {
+    @Environment(AppModel.self) private var model
+    @State private var photoItem: PhotosPickerItem?
+    @State private var showScanner = false
+    @State private var showCalendar = false
+    @State private var share: ShareSet?
+    @State private var reading = false
+    @State private var showAlternates = false
+    @State private var showReceiptText = false
+    @State private var askGuests = false
+    @State private var pendingFocus: Field?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focus: Field?
+
+    enum Field: Hashable { case receipt, title, seats }
+
+    var body: some View {
+        @Bindable var model = model
+        Group {
+            Form {
+                ticketsSection
+                receiptSection
+                movieSection
+                cinemaSection
+                guestsSection
+                lookSection
+            }
+            .navigationTitle(model.booking.style.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom) { actionBar }
+            .toolbar(.hidden, for: .tabBar)   // the editor gets the full screen
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focus = nil }
+                }
+            }
+            .sheet(isPresented: $showScanner) {
+                DocumentScanner { image in Task { await read(image, source: "the scan") } }
+                    .ignoresSafeArea()
+            }
+            .sheet(isPresented: $showCalendar) {
+                EventEditor(booking: model.booking).ignoresSafeArea()
+            }
+            .sheet(isPresented: $askGuests, onDismiss: afterGuests) {
+                GuestNamesSheet()
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            }
+            .sheet(item: $share) { set in
+                ActivityView(items: set.items).presentationDetents([.medium, .large])
+            }
+            .onChange(of: photoItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self), let image = UIImage(data: data) {
+                        await read(image, source: "the screenshot")
+                    } else {
+                        model.found = "Couldn’t open that image."
+                    }
+                    photoItem = nil
+                }
+            }
+        }
+    }
+
+    // MARK: Tickets
+
+    private var ticketsSection: some View {
+        let seats = model.booking.seatList
+        let L = model.booking.lang.strings
+        return Section {
+            ForEach(Array(seats.enumerated()), id: \.offset) { i, seat in
+                VStack(spacing: 6) {
+                    TicketView(booking: model.booking, seat: seat, number: model.booking.ticketNumber(i, of: seats.count), poster: model.poster)
+                        .frame(maxWidth: model.booking.style.isPortrait ? 230 : .infinity)
+                        .frame(maxWidth: .infinity)
+                        .contextMenu {
+                            Button { shareOne(i, seat) } label: { Label("Share this ticket", systemImage: "square.and.arrow.up") }
+                            Button { saveOne(i, seat) } label: { Label("Save this ticket to Photos", systemImage: "square.and.arrow.down") }
+                        }
+                    if seats.count > 1 {
+                        let guest = model.booking.guest(for: seat)
+                        Text("Ticket \(i + 1) of \(seats.count) · \(L.row) \(seat.row), \(L.seat) \(seat.seat)\(guest.isEmpty ? "" : " · \(guest)")")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 8, leading: 4, bottom: 8, trailing: 4))
+                .listRowBackground(Color.clear)
+            }
+        } footer: {
+            VStack(alignment: .leading, spacing: 4) {
+                if !model.status.isEmpty { Text(model.status) }
+                Text("Touch and hold a ticket to share or save just that one.")
+            }
+        }
+    }
+
+    private func renderOne(_ i: Int, _ seat: Seat) -> UIImage? {
+        let b = model.booking
+        return TicketView.render(b, seat: seat, number: b.ticketNumber(i, of: b.seatList.count), poster: model.poster)
+    }
+
+    private func shareOne(_ i: Int, _ seat: Seat) {
+        if let img = renderOne(i, seat) { share = ShareSet(items: [img]) }
+    }
+
+    private func saveOne(_ i: Int, _ seat: Seat) {
+        guard let img = renderOne(i, seat) else { return }
+        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
+        model.status = "Ticket \(seat.code.isEmpty ? "" : seat.code + " ")saved to Photos."
+    }
+
+    // MARK: Guests
+
+    @ViewBuilder
+    private var guestsSection: some View {
+        let seats = model.booking.seatList.filter { !$0.code.isEmpty }
+        if !seats.isEmpty {
+            Section {
+                ForEach(seats, id: \.self) { seat in
+                    LabeledContent(seat.code == model.booking.hostSeat ? "\(seat.code) · Host" : seat.code) {
+                        TextField("Guest name", text: Binding(
+                            get: { model.booking.guests[seat.code] ?? "" },
+                            set: { name in
+                                var b = model.booking
+                                b.guests[seat.code] = name
+                                if seat.code == b.hostSeat { b.host = name }   // keep "Invited by" in step
+                                model.booking = b
+                            }
+                        ))
+                        .multilineTextAlignment(.trailing)
+                        .textInputAutocapitalization(.words)
+                    }
+                }
+            } header: {
+                Text("Guests")
+            } footer: {
+                Text("Optional. A seat with a name shows the guest’s name instead of “\(model.booking.admit)”, so each person gets their own ticket.")
+            }
+        }
+    }
+
+    // MARK: Receipt
+
+    private var receiptSection: some View {
+        @Bindable var model = model
+        return Section {
+            HStack(spacing: 10) {
+                Button { pasteReceipt() } label: { tile("Paste", "doc.on.clipboard") }
+                PhotosPicker(selection: $photoItem, matching: .images) { tile("Screenshot", "photo") }
+                if VNDocumentCameraViewController.isSupported {
+                    Button { showScanner = true } label: { tile("Scan", "doc.viewfinder") }
+                }
+            }
+            .buttonStyle(.borderless)
+            .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
+
+            // Receipt text: collapsed once it has been read, so the page stays short.
+            // Before anything has been read, the box stays open so text can be typed or pasted.
+            if model.filledReceipt.isEmpty || model.receipt.isEmpty || showReceiptText {
+                if !model.filledReceipt.isEmpty && !model.receipt.isEmpty {
+                    receiptToggleRow
+                }
+                receiptEditor
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+            } else {
+                receiptToggleRow
+            }
+
+            // Only offered when there is text that hasn't been used yet
+            // (typed by hand, or the scanned text was edited).
+            if reading || model.receiptNeedsFill {
+                Button {
+                    focus = nil
+                    afterFill(model.fillFromReceipt())
+                    withAnimation(receiptAnimation) { showReceiptText = false }
+                } label: {
+                    HStack {
+                        if reading { ProgressView().padding(.trailing, 4) }
+                        Text(reading ? "Reading…" : (model.filledReceipt.isEmpty ? "Fill tickets" : "Update tickets from edited text"))
+                            .fontWeight(.semibold)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+                .disabled(reading)
+                .transition(.opacity)
+            }
+
+            if !model.found.isEmpty {
+                Text(model.found).font(.footnote)
+            }
+        } header: {
+            Text("1 · Booking receipt")
+        } footer: {
+            Text("Screenshots and scans are read on your iPhone. Nothing is uploaded.")
+        }
+    }
+
+    private var receiptAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88) }
+
+    /// "Receipt text · 21 lines   Show ⌄" — tap to show or hide the scanned text.
+    private var receiptToggleRow: some View {
+        let lines = model.receipt.split(whereSeparator: \.isNewline).count
+        return Button {
+            if showReceiptText { focus = nil }
+            withAnimation(receiptAnimation) { showReceiptText.toggle() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.text")
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Receipt text").foregroundStyle(.primary)
+                    Text(model.receiptNeedsFill ? "\(lines) lines · edited" : "\(lines) lines · used for these tickets")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Text(showReceiptText ? "Hide" : "Show")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Image(systemName: "chevron.down")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .rotationEffect(.degrees(showReceiptText ? 180 : 0))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(showReceiptText ? "Hide receipt text" : "Show receipt text")
+    }
+
+    private var receiptEditor: some View {
+        @Bindable var model = model
+        return ZStack(alignment: .topLeading) {
+            if model.receipt.isEmpty {
+                Text("Or type / paste the receipt text here, e.g.\nCinema\nPenang - Queensbay Mall\nDate   Time\nThu 17 Dec   2:30AM (Fri 18 Dec)\nHall\nHALL 1\nSeat(s)\nF10,F11")
+                    .font(.callout)
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 8).padding(.leading, 5)
+                    .allowsHitTesting(false)
+            }
+            TextEditor(text: $model.receipt)
+                .font(.callout)
+                .frame(minHeight: 120, maxHeight: 320)
+                .focused($focus, equals: .receipt)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+        }
+    }
+
+    private func tile(_ title: String, _ icon: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: icon).font(.title3)
+            Text(title).font(.caption.weight(.semibold))
+        }
+        .frame(maxWidth: .infinity, minHeight: 58)
+        .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    // MARK: Details
+
+    private var movieSection: some View {
+        @Bindable var model = model
+        return Section("2 · Movie") {
+            TextField("Movie title", text: $model.booking.title)
+                .focused($focus, equals: .title)
+                .submitLabel(.search)
+                .onSubmit { Task { await model.findMovie() } }
+            tmdbRows
+            DatePicker("Date", selection: $model.booking.date, displayedComponents: .date)
+            Toggle("Show time on ticket", isOn: $model.booking.hasTime)
+            if model.booking.hasTime {
+                DatePicker("Showtime", selection: $model.booking.date, displayedComponents: .hourAndMinute)
+            }
+        }
+    }
+
+    // MARK: TMDB match
+
+    @ViewBuilder
+    private var tmdbRows: some View {
+        if !model.hasTMDBKey {
+            NavigationLink { SettingsView(isRoot: false) } label: {
+                Label("Add a TMDB key to get posters, ratings and runtime", systemImage: "film")
+                    .font(.footnote)
+            }
+        } else {
+            if model.booking.tmdbID != nil {
+                matchedRow
+                if showAlternates {
+                    ForEach(model.matches) { movie in
+                        Button {
+                            showAlternates = false
+                            Task { await model.useMovie(movie) }
+                        } label: { movieRow(movie) }
+                        .buttonStyle(.plain)
+                        .disabled(model.tmdbBusy)
+                    }
+                }
+            } else if !model.tmdbBusy {
+                Button {
+                    focus = nil
+                    Task { await model.findMovie() }
+                } label: {
+                    Label("Get poster and movie info", systemImage: "wand.and.stars")
+                }
+                .disabled(model.booking.title.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if model.tmdbBusy || !model.tmdbMessage.isEmpty {
+                HStack(spacing: 8) {
+                    if model.tmdbBusy { ProgressView() }
+                    Text(model.tmdbMessage).font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private var matchedRow: some View {
+        let b = model.booking
+        return HStack(spacing: 12) {
+            Group {
+                if let poster = model.poster {
+                    Image(uiImage: poster).resizable().scaledToFill()
+                } else {
+                    Color.secondary.opacity(0.15).overlay(Image(systemName: "film").foregroundStyle(.secondary))
+                }
+            }
+            .frame(width: 46, height: 69)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(b.releaseYear.isEmpty ? b.title : "\(b.title) (\(b.releaseYear))").font(.subheadline.weight(.semibold))
+                Text([b.certification, b.runtimeText, b.genres].filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Added automatically from TMDB").font(.caption2).foregroundStyle(.tertiary)
+            }
+            Spacer()
+            Menu {
+                if !model.matches.isEmpty {
+                    Button(showAlternates ? "Hide other matches" : "Wrong movie? Show other matches") { showAlternates.toggle() }
+                }
+                Button("Search again") { showAlternates = false; model.forgetMovie(); Task { await model.findMovie() } }
+                Button("Remove poster and info", role: .destructive) { showAlternates = false; model.forgetMovie() }
+            } label: {
+                Image(systemName: "ellipsis.circle").font(.title3)
+            }
+            .accessibilityLabel("Movie match options")
+        }
+    }
+
+    private func movieRow(_ m: TMDB.Movie) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: TMDB.imageURL(m.posterPath, size: "w92")) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Color.secondary.opacity(0.15).overlay(Image(systemName: "film").foregroundStyle(.secondary))
+            }
+            .frame(width: 40, height: 60)
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(m.year.isEmpty ? m.title : "\(m.title) (\(m.year))").font(.subheadline.weight(.semibold))
+                if let o = m.overview, !o.isEmpty {
+                    Text(o).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+            }
+            Spacer()
+            Text("Switch").font(.subheadline.weight(.semibold)).foregroundStyle(Color.accentColor)
+        }
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Uses this movie’s poster, rating and runtime")
+    }
+
+    private var cinemaSection: some View {
+        @Bindable var model = model
+        return Section("Cinema and seats") {
+            field("Cinema", "Queensbay Mall", $model.booking.cinema)
+            field("Location", "Penang", $model.booking.place)
+            field("Hall", "1", $model.booking.hall)
+            LabeledContent("Seats") {
+                TextField("F10, F11", text: $model.booking.seats)
+                    .multilineTextAlignment(.trailing)
+                    .textInputAutocapitalization(.characters)
+                    .focused($focus, equals: .seats)
+            }
+            field("Ticket type", "Adult", $model.booking.ticketType)
+            field("Screen type", "IMAX, 2D", $model.booking.screen)
+        }
+    }
+
+    private func field(_ label: String, _ prompt: String, _ text: Binding<String>) -> some View {
+        LabeledContent(label) {
+            TextField(prompt, text: text).multilineTextAlignment(.trailing)
+        }
+    }
+
+    private var lookSection: some View {
+        @Bindable var model = model
+        return Section("Look") {
+            Picker("Style", selection: $model.booking.style) {
+                ForEach(TicketStyle.allCases) { Text($0.name).tag($0) }
+            }
+            LabeledContent("Invited by") {
+                TextField("Host name", text: Binding(
+                    get: { model.booking.host },
+                    set: { name in
+                        // The host's seat ticket carries the same name.
+                        var b = model.booking
+                        b.host = name
+                        if !b.hostSeat.isEmpty { b.guests[b.hostSeat] = name }
+                        model.booking = b
+                    }
+                ))
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.words)
+            }
+            if model.booking.style == .festival && model.poster != nil {
+                Toggle("Show movie poster", isOn: $model.booking.usePoster)
+            }
+            if model.booking.style.usesTheme {
+                HStack(spacing: 10) {
+                    ForEach(TicketTheme.allCases) { theme in
+                        Button { model.booking.theme = theme } label: {
+                            RoundedRectangle(cornerRadius: 8)
+                                .fill(theme.panel)
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(theme.border, lineWidth: 6))
+                                .overlay {
+                                    if model.booking.theme == theme {
+                                        Image(systemName: "checkmark").font(.headline).foregroundStyle(theme.border)
+                                    }
+                                }
+                                .frame(height: 46)
+                        }
+                        .accessibilityLabel(theme.label)
+                        .accessibilityAddTraits(model.booking.theme == theme ? .isSelected : [])
+                    }
+                }
+                .buttonStyle(.borderless)
+                Text(model.booking.theme.label).font(.footnote).foregroundStyle(.secondary)
+            }
+
+            Picker("Language", selection: Binding(get: { model.booking.lang }, set: { model.setLanguage($0) })) {
+                ForEach(TicketLang.allCases) { Text($0.label).tag($0) }
+            }
+            .pickerStyle(.segmented)
+
+            field("Heading", "MOVIE NIGHT", $model.booking.heading)
+            field("Left strip", "ADMIT ONE", $model.booking.admit)
+            field("Booking no.", "0123456789", $model.booking.bookingNo)
+
+            Button("Reset to sample", role: .destructive) { model.reset() }
+        }
+    }
+
+    // MARK: Actions
+
+    private var actionBar: some View {
+        let count = model.booking.seatList.count
+        return HStack(spacing: 8) {
+            Button { saveToPhotos() } label: {
+                Label(count > 1 ? "Save \(count)" : "Save", systemImage: "square.and.arrow.down")
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            Button { share = ShareSet(items: model.renderAll()) } label: {
+                Image(systemName: "square.and.arrow.up").frame(minWidth: 28)
+            }
+            .accessibilityLabel("Share tickets")
+            Button { showCalendar = true } label: {
+                Image(systemName: "calendar.badge.plus").frame(minWidth: 28)
+            }
+            .accessibilityLabel("Add to calendar")
+            Button {
+                UIPasteboard.general.string = model.booking.message
+                model.status = "Message copied — paste it into WhatsApp."
+            } label: {
+                Image(systemName: "text.bubble").frame(minWidth: 28)
+            }
+            .accessibilityLabel("Copy message")
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.bar)
+    }
+
+    private func saveToPhotos() {
+        let images = model.renderAll()
+        for image in images { UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil) }
+        model.status = images.count == 1 ? "Ticket saved to Photos." : "\(images.count) tickets saved to Photos."
+    }
+
+    private func pasteReceipt() {
+        let board = UIPasteboard.general
+        if let text = board.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            model.receipt = text
+            afterFill(model.fillFromReceipt(source: "the pasted receipt"))
+        } else if let image = board.image {
+            Task { await read(image, source: "the copied image") }
+        } else {
+            model.found = "Nothing to paste. Copy the receipt text or screenshot first."
+        }
+    }
+
+    @MainActor
+    private func read(_ image: UIImage, source: String) async {
+        reading = true
+        model.found = "Reading the receipt…"
+        do {
+            model.receipt = try await TextRecognizer.text(from: image)
+            afterFill(model.fillFromReceipt(source: source))
+        } catch {
+            model.found = "Couldn’t read text from that image. Try a clearer screenshot."
+        }
+        reading = false
+    }
+
+    /// After the guest pop-up closes, continue to the field that still needs filling.
+    private func afterGuests() {
+        if let f = pendingFocus { focus = f }
+        pendingFocus = nil
+    }
+
+    private func afterFill(_ missing: [String]) {
+        withAnimation(receiptAnimation) { showReceiptText = false }   // tuck the scanned text away
+        // Seats were found → ask who sits where (unless every seat already has a name).
+        let seats = model.booking.seatList.filter { !$0.code.isEmpty }
+        if !seats.isEmpty, seats.contains(where: { model.booking.guest(for: $0).isEmpty }) {
+            pendingFocus = missing.contains("movie title") ? .title : (missing.contains("seats") ? .seats : nil)
+            askGuests = true
+        } else if missing.contains("movie title") { focus = .title }
+        else if missing.contains("seats") { focus = .seats }
+        // Title came from the receipt → look it up straight away.
+        if !missing.contains("movie title"), model.booking.tmdbID == nil {
+            Task { await model.findMovie() }
+        }
+    }
+}
+
+// MARK: - Guest names pop-up
+
+/// Shown after a receipt is read: who is inviting (the host) and who sits in each seat.
+/// With 2+ seats the host is one of the people going, so they pick a seat too.
+/// With 1 seat the ticket is for a guest, and the host is asked for separately.
+struct GuestNamesSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var names: [String: String] = [:]
+    @State private var hostSeat = ""
+    @State private var hostOnly = ""          // 1-seat case: host who isn't going
+    @FocusState private var focused: String?
+
+    private var seats: [Seat] { model.booking.seatList.filter { !$0.code.isEmpty } }
+    private var shared: Bool { seats.count > 1 }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                if shared {
+                    Section {
+                        Picker("Host sits in", selection: $hostSeat) {
+                            ForEach(seats, id: \.code) { Text($0.code).tag($0.code) }
+                        }
+                        ForEach(Array(seats.enumerated()), id: \.element) { i, seat in
+                            nameRow(seat, index: i, placeholder: seat.code == hostSeat ? "Host name" : "Guest name")
+                        }
+                    } header: {
+                        Text("\(seats.count) seats found")
+                    } footer: {
+                        Text("The host is going too. Their ticket says “Host”, and everyone else’s says “Invited by” the host’s name. Leave a seat empty to keep “ADMIT ONE”.")
+                    }
+                } else if let seat = seats.first {
+                    Section {
+                        nameRow(seat, index: 0, placeholder: "Guest name")
+                    } header: {
+                        Text("Guest")
+                    }
+                    Section {
+                        TextField("Host name", text: $hostOnly)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .focused($focused, equals: "host")
+                            .submitLabel(.done)
+                            .onSubmit { save() }
+                    } header: {
+                        Text("Invited by")
+                    } footer: {
+                        Text("One ticket: it’s for your guest, and shows “Invited by” your name.")
+                    }
+                }
+            }
+            .navigationTitle("Who’s coming?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Skip") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }.fontWeight(.semibold)
+                }
+            }
+            .onAppear(perform: load)
+        }
+    }
+
+    private func nameRow(_ seat: Seat, index i: Int, placeholder: String) -> some View {
+        LabeledContent {
+            TextField(placeholder, text: Binding(get: { names[seat.code] ?? "" }, set: { names[seat.code] = $0 }))
+                .multilineTextAlignment(.trailing)
+                .textInputAutocapitalization(.words)
+                .autocorrectionDisabled()
+                .focused($focused, equals: seat.code)
+                .submitLabel(.next)
+                .onSubmit { next(after: i) }
+        } label: {
+            Label(shared && seat.code == hostSeat ? "\(seat.code) · Host" : seat.code,
+                  systemImage: shared && seat.code == hostSeat ? "star.fill" : "chair")
+        }
+    }
+
+    private func next(after i: Int) {
+        if i + 1 < seats.count { focused = seats[i + 1].code }
+        else if !shared { focused = "host" }
+        else { save() }
+    }
+
+    private func load() {
+        let b = model.booking
+        names = b.guests
+        let known = seats.map(\.code)
+        hostSeat = known.contains(b.hostSeat) ? b.hostSeat : (known.first ?? "")
+        if shared {
+            // Pre-fill the host's seat with the saved host name (from Settings → Your name).
+            if (names[hostSeat] ?? "").isEmpty, !b.host.isEmpty { names[hostSeat] = b.host }
+        } else {
+            hostOnly = b.host
+        }
+        focused = seats.first { (names[$0.code] ?? "").isEmpty }?.code ?? (shared ? nil : "host")
+    }
+
+    private func save() {
+        var b = model.booking
+        for seat in seats {
+            let n = (names[seat.code] ?? "").trimmingCharacters(in: .whitespaces)
+            b.guests[seat.code] = n.isEmpty ? nil : n
+        }
+        if shared {
+            b.hostSeat = hostSeat
+            b.host = b.guests[hostSeat] ?? ""
+        } else {
+            b.hostSeat = ""
+            b.host = hostOnly.trimmingCharacters(in: .whitespaces)
+        }
+        model.booking = b
+        dismiss()
+    }
+}
+
+#Preview {
+    NavigationStack { EditorView() }.environment(AppModel())
+}

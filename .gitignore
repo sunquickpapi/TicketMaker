@@ -1,0 +1,23 @@
+# macOS
+.DS_Store
+
+# Xcode — per-user settings and build output
+xcuserdata/
+*.xcuserstate
+*.xcscmblueprint
+*.xccheckout
+DerivedData/
+build/
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Swift Package Manager
+.swiftpm/
+.build/
+
+# Secrets (the TMDB key lives in the iPhone Keychain, never in code)
+*.xcconfig.local
+Secrets.swift
+.env
+Icon?
