@@ -12,9 +12,6 @@ Ticket Maker is a SwiftUI iPhone app. Paste, screenshot or scan your booking con
   <img src="docs/styles/express.png" width="49%" alt="Express ticket style">
   <img src="docs/styles/vip-pass.png" width="49%" alt="VIP Movie Pass ticket style">
 </p>
-<p align="center">
-  <img src="docs/styles/film-festival.png" width="22%" alt="Film Festival ticket style">
-</p>
 
 > Style previews filled with a sample booking.
 
