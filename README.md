@@ -1,54 +1,128 @@
-# Ticket Maker (iOS, SwiftUI)
+# 🎟️ Ticket Maker
 
-Turn a cinema booking receipt into printable-style admission tickets, one per seat.
+**Turn a cinema booking receipt into beautiful movie-night invitation tickets — one for every seat.**
 
-## Open and run
+Ticket Maker is a SwiftUI iPhone app. Paste, screenshot or scan your booking confirmation (GSC, TGV, MBO and similar), and it reads the movie, cinema, date, hall and seats on-device, fetches the poster and age rating from TMDB, and lays everything out on a ticket you can save, share or add to your calendar.
 
-1. Unzip, then double-click `TicketMaker.xcodeproj` (needs **Xcode 16 or newer**).
-2. Select the **TicketMaker** target → **Signing & Capabilities** → choose your **Team**.
-   If Xcode says the bundle ID is taken, change `my.fvlnzm.TicketMaker` to something unique.
-3. Pick your iPhone (or a simulator) and press **Run**. Minimum iOS: 17.0.
+<p align="center">
+  <img src="docs/styles/classic.png" width="49%" alt="Classic ticket style">
+  <img src="docs/styles/admit-one.png" width="49%" alt="Admit One ticket style">
+</p>
+<p align="center">
+  <img src="docs/styles/express.png" width="49%" alt="Express ticket style">
+  <img src="docs/styles/vip-pass.png" width="49%" alt="VIP Movie Pass ticket style">
+</p>
+<p align="center">
+  <img src="docs/styles/film-festival.png" width="22%" alt="Film Festival ticket style">
+</p>
 
-Camera scanning only works on a real iPhone; everything else works in the simulator.
+> Style previews filled with a sample booking.
 
-## Screens
+---
 
-1. **Loading screen** — maroon splash with the ticket logo while the app starts.
-2. **Home** — pick one of five ticket styles (live previews using your current booking): Classic, Admit One, Express, VIP Movie Pass, Film Festival. "Continue your tickets" reopens the last one.
-3. **Editor** — paste/scan the receipt, check details, change style, colour (Classic and Film Festival), language and host name, then save or share.
+## ✨ Features
 
-Fonts Rye, VT323 and Great Vibes (SIL Open Font License, from Google Fonts) are in `TicketMaker/Fonts` and registered at launch in `TicketMakerApp.swift`.
+### Receipt to ticket in seconds
+- **Paste, Screenshot or Scan**: text recognition runs on the iPhone with Apple Vision. Nothing is uploaded.
+- **Smart parsing**: handles label/value layouts, side-by-side columns, after-midnight shows (`2:30AM (Fri 18 Dec)` → the real date), missing years and OCR slips such as `F1O` → `F10` or `licket lype` → *Ticket Type*.
+- **One ticket per seat**: `F10, F11` gives two tickets, cross-checked against the ticket count on the receipt.
 
-## How it works
-
-| Step | What happens |
+### Five ticket styles
+| Style | Look |
 |---|---|
-| **Paste** | Reads text (or a screenshot) you copied, e.g. from the GSC / TGV / MBO booking email or app. |
-| **Screenshot** | Pick a receipt screenshot from Photos; text is recognised on-device with Apple Vision. |
-| **Scan** | Scan a printed receipt with the camera (VisionKit document scanner). |
-| **Fill tickets** | `ReceiptParser` finds cinema, date, time, hall, seats, ticket type and booking number. |
+| **Classic** | Maroon border, slab type, tear-off stub |
+| **Admit One** | Black and white with a carnival-style title |
+| **Express** | Pixel lettering between blue bands, like a train ticket |
+| **VIP Movie Pass** | Pink stripes and script, like a boarding pass |
+| **Film Festival** | Tall kraft card with the movie poster on top |
 
-Parser rules worth knowing:
-- `Penang - Queensbay Mall` → Location *Penang*, Cinema *Queensbay Mall*.
-- After-midnight shows such as `Thu 17 Dec · 2:30AM (Fri 18 Dec)` use the real date (Fri 18 Dec).
-- No year on the receipt → the next time that date comes round.
-- `F10,F11` → two tickets: Row F Seat 10 and Row F Seat 11. With 2+ tickets the booking number counts up per ticket.
-- Most receipts don't include the movie title, so the app jumps to the title field for you.
+Four colour themes, English or Bahasa Melayu wording, and transparent PNG export.
 
-Then: **Save** (to Photos, transparent PNG, 1600 px wide), **Share**, **Add to Calendar** (system editor with a 1-hour alert; no calendar permission needed on iOS 17+) or **Copy message** for WhatsApp.
+### Movie info from TMDB
+- The title, poster, age rating (e.g. *P13 / PG-13*), genre and running time are matched **automatically**.
+- **Discover** tab: *Now Showing* and *Coming Soon* in Malaysian cinemas. Pick a film, then **Plan a movie night**.
 
-## Files
+### Invitations
+- **Who's coming?**: after a receipt is read, the app asks for a name per seat and who is hosting.
+- Guests' tickets say **"ADMIT AISYAH · Invited by Naufal"**; the host's ticket says **"Host · Naufal"**.
+- Share or save a single ticket for each guest, or all at once.
 
-| File | Purpose |
-|---|---|
-| `TicketMakerApp.swift` | App entry |
-| `AppModel.swift` | State, saving, receipt → booking |
-| `Models.swift` | `Booking`, styles, English / Bahasa Melayu wording, regex helper |
-| `ReceiptParser.swift` | Receipt text parser |
-| `TextRecognizer.swift` | Vision OCR, rebuilds side-by-side columns |
-| `TicketArt.swift` | Classic style drawing (Canvas) |
-| `HomeView.swift` | Loading screen, Home style picker |
-| `EditorView.swift` | Fill-in screen for the chosen style |
-| `TicketStyles.swift` | Admit One, Express, VIP Movie Pass and Film Festival layouts, PNG rendering |
-| `SystemSheets.swift` | Camera scanner, calendar editor, share sheet |
+### Plan & remember
+- **My Tickets**: every booking, with an *Upcoming* countdown (*Tonight*, *Tomorrow*, *In 3 days*) and a *Watched* list.
+- **Reminders**: local notifications the day before and 1 hour before the show.
+- **Add to Calendar**: the end time uses the film's real running time.
 
+### Polished UI
+- Animated loading screen and a neutral black-and-white home that follows **Light/Dark mode**.
+- Style picker with expanding previews; VoiceOver labels and Reduce Motion support.
+
+---
+
+## 📱 Screenshots
+
+| Create | Ticket | My Tickets | Discover |
+|---|---|---|---|
+| <img src="docs/screenshots/create.png" width="200"> | <img src="docs/screenshots/ticket.png" width="200"> | <img src="docs/screenshots/my-tickets.png" width="200"> | <img src="docs/screenshots/discover.png" width="200"> |
+
+<sub>To fill this in, add iPhone screenshots to `docs/screenshots/` with these file names.</sub>
+
+---
+
+## 🛠 Built with
+
+- **SwiftUI** (iOS 17+), with `@Observable` state, `NavigationStack` and `TabView`
+- **Vision** (`VNRecognizeTextRequest`) and **VisionKit** document scanner for on-device OCR
+- **Canvas** and **ImageRenderer** for drawing tickets and exporting PNGs
+- **EventKitUI** for Add to Calendar, and **UserNotifications** for reminders
+- **TMDB API** for movie data and posters, with the key stored in the **Keychain**
+- No third-party packages
+
+---
+
+## 🚀 Getting started
+
+1. Clone the repo and open `TicketMaker.xcodeproj` in **Xcode 16 or newer**.
+2. Under **Signing & Capabilities**, choose your Team. A free Apple ID works.
+3. Run on an iPhone or the simulator. Document scanning needs a real device.
+4. *(Optional)* For posters and Discover, get a free key at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) and paste it in **Settings → Movie info (TMDB)** inside the app.
+
+---
+
+## 🗂 Project structure
+
+```
+TicketMaker/
+├── TicketMakerApp.swift      App entry, fonts, tab bar look
+├── AppModel.swift            Bookings, receipt → booking, TMDB matching
+├── AppSettings.swift         New-ticket defaults, local reminders
+├── Models.swift              Booking, styles, themes, EN/BM wording
+├── ReceiptParser.swift       Receipt text parser (OCR-tolerant)
+├── TextRecognizer.swift      Vision OCR, column rebuilding
+├── TMDB.swift                TMDB client, Keychain, poster cache
+├── TicketArt.swift           Classic style (Canvas)
+├── TicketStyles.swift        Admit One, Express, VIP Pass, Film Festival
+├── HomeView.swift            Loading screen, tabs, Create page, theme
+├── EditorView.swift          Fill-in screen, guest pop-up
+├── MyTicketsView.swift       Saved bookings
+├── DiscoverView.swift        Now Showing / Coming Soon
+├── SettingsView.swift        Defaults, reminders, TMDB key, credits
+├── SystemSheets.swift        Scanner, calendar, share sheet
+├── Assets.xcassets           Icon, artwork
+└── Fonts/                    Rye, VT323, Great Vibes
+```
+
+---
+
+## 🙏 Credits
+
+- Movie data and images from **[TMDB](https://www.themoviedb.org)**. *This product uses the TMDB API but is not endorsed or certified by TMDB.*
+- Fonts **Rye**, **VT323** and **Great Vibes** from [Google Fonts](https://fonts.google.com), under the [SIL Open Font License 1.1](https://openfontlicense.org).
+- Ticket layouts inspired by classic admission, train and boarding-pass tickets.
+
+## 📄 License
+
+The code is released under the [MIT License](LICENSE). The bundled fonts keep their own SIL Open Font License, and TMDB data is subject to [TMDB's terms of use](https://www.themoviedb.org/api-terms-of-use).
+
+---
+
+<p align="center">Made by <a href="https://fvlnzm.my">Muhammad Naufal</a> · UiTM Kampus Sungai Petani</p>
