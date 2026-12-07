@@ -61,7 +61,6 @@ Four colour themes, English or Bahasa Melayu wording, and transparent PNG export
 |---|---|---|---|
 | <img src="docs/screenshots/create.png" width="200"> | <img src="docs/screenshots/ticket.png" width="200"> | <img src="docs/screenshots/my-tickets.png" width="200"> | <img src="docs/screenshots/discover.png" width="200"> |
 
-<sub>To fill this in, add iPhone screenshots to `docs/screenshots/` with these file names.</sub>
 
 ---
 
