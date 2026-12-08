@@ -15,6 +15,9 @@ struct EditorView: View {
     @State private var showReceiptText = false
     @State private var askGuests = false
     @State private var pendingFocus: Field?
+    @State private var photosDenied = false
+    @State private var confirmReset = false
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Field?
 
@@ -56,6 +59,14 @@ struct EditorView: View {
             }
             .sheet(item: $share) { set in
                 ActivityView(items: set.items).presentationDetents([.medium, .large])
+            }
+            .alert("Photos access is off", isPresented: $photosDenied) {
+                Button("Open Settings") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Ticket Maker can’t save tickets until you allow it. In Settings, tap Photos and choose “Add Photos Only”.")
             }
             .onChange(of: photoItem) { _, item in
                 guard let item else { return }
@@ -115,8 +126,23 @@ struct EditorView: View {
 
     private func saveOne(_ i: Int, _ seat: Seat) {
         guard let img = renderOne(i, seat) else { return }
-        UIImageWriteToSavedPhotosAlbum(img, nil, nil, nil)
-        model.status = "Ticket \(seat.code.isEmpty ? "" : seat.code + " ")saved to Photos."
+        Task { await savePhotos([img], label: "Ticket \(seat.code.isEmpty ? "" : seat.code + " ")") }
+    }
+
+    /// Saves to Photos and only says "saved" once iOS confirms it.
+    @MainActor
+    private func savePhotos(_ images: [UIImage], label: String? = nil) async {
+        model.status = "Saving…"
+        switch await PhotoSaver.save(images) {
+        case .saved(let n):
+            model.status = label.map { "\($0)saved to Photos." }
+                ?? (n == 1 ? "Ticket saved to Photos." : "\(n) tickets saved to Photos.")
+        case .denied:
+            model.status = "Not saved — Photos access is off."
+            photosDenied = true
+        case .failed:
+            model.status = "Couldn’t save to Photos. Please try again."
+        }
     }
 
     // MARK: Guests
@@ -456,7 +482,12 @@ struct EditorView: View {
             field("Left strip", "ADMIT ONE", $model.booking.admit)
             field("Booking no.", "0123456789", $model.booking.bookingNo)
 
-            Button("Reset to sample", role: .destructive) { model.reset() }
+            Button("Reset to sample", role: .destructive) { confirmReset = true }
+                .confirmationDialog("Reset this ticket to the sample?", isPresented: $confirmReset, titleVisibility: .visible) {
+                    Button("Reset to sample", role: .destructive) { model.reset() }
+                } message: {
+                    Text("The movie, date, cinema and seats are replaced with the sample. This can’t be undone.")
+                }
         }
     }
 
@@ -495,8 +526,7 @@ struct EditorView: View {
 
     private func saveToPhotos() {
         let images = model.renderAll()
-        for image in images { UIImageWriteToSavedPhotosAlbum(image, nil, nil, nil) }
-        model.status = images.count == 1 ? "Ticket saved to Photos." : "\(images.count) tickets saved to Photos."
+        Task { await savePhotos(images) }
     }
 
     private func pasteReceipt() {
@@ -609,7 +639,18 @@ struct GuestNamesSheet: View {
                 }
             }
             .onAppear(perform: load)
+            .onChange(of: hostSeat) { old, new in moveHostName(from: old, to: new) }
         }
+    }
+
+    /// Picking a different "Host sits in" seat takes the host's name along,
+    /// unless that seat already has someone's name in it.
+    private func moveHostName(from old: String, to new: String) {
+        guard shared, !old.isEmpty, old != new else { return }
+        let name = (names[old] ?? "").trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty, (names[new] ?? "").trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        names[new] = name
+        names[old] = nil
     }
 
     private func nameRow(_ seat: Seat, index i: Int, placeholder: String) -> some View {

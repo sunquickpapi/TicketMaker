@@ -205,7 +205,9 @@ final class AppModel {
             return []
         }
         filledReceipt = receipt
-        let p = ReceiptParser.parse(text)
+        var p = ReceiptParser.parse(text)
+        var seenSeats = Set<String>()
+        p.seats = p.seats.filter { seenSeats.insert($0.uppercased()).inserted }   // "F10, F10" → "F10"
         let got = p.foundNames
         guard !got.isEmpty else {
             found = "Couldn’t find any booking details in that. Check it’s the receipt, or type the details below."

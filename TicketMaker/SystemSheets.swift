@@ -2,6 +2,7 @@ import SwiftUI
 import EventKit
 import EventKitUI
 import VisionKit
+import Photos
 
 // MARK: - Camera scan of a paper receipt
 
@@ -91,4 +92,29 @@ struct ActivityView: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
+}
+
+// MARK: - Save to Photos (waits for iOS to confirm)
+
+enum PhotoSaver {
+    enum Outcome { case saved(Int), denied, failed }
+
+    /// Asks for "Add Photos Only" access the first time, then saves the images.
+    /// Only reports `.saved` once Photos has actually stored them.
+    static func save(_ images: [UIImage]) async -> Outcome {
+        guard !images.isEmpty else { return .failed }
+        var status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+        if status == .notDetermined {
+            status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        }
+        guard status == .authorized || status == .limited else { return .denied }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                for image in images { PHAssetChangeRequest.creationRequestForAsset(from: image) }
+            }
+            return .saved(images.count)
+        } catch {
+            return .failed
+        }
+    }
 }

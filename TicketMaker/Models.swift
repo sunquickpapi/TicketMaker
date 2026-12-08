@@ -259,7 +259,8 @@ struct Booking: Codable, Equatable, Identifiable {
         return b
     }
 
-    /// "F10, F11" → [Seat(F,10), Seat(F,11)]. Always returns at least one entry.
+    /// "F10, F11" → [Seat(F,10), Seat(F,11)]. A seat listed twice ("F10, F10", often an OCR
+    /// double read) counts once. Always returns at least one entry.
     var seatList: [Seat] {
         let spaced = seats.replacingOccurrences(of: "\\s+(?=[A-Za-z]{1,2}\\s*\\d)", with: ",", options: .regularExpression)
         let parts = spaced.components(separatedBy: CharacterSet(charactersIn: ",;/&\n"))
@@ -271,7 +272,9 @@ struct Booking: Codable, Equatable, Identifiable {
             }
             return Seat(row: "", seat: part.uppercased())
         }
-        return list.isEmpty ? [Seat(row: "", seat: "")] : list
+        var seen = Set<String>()
+        let unique = list.filter { seen.insert($0.code).inserted }
+        return unique.isEmpty ? [Seat(row: "", seat: "")] : unique
     }
 
     func ticketNumber(_ index: Int, of count: Int) -> String {
