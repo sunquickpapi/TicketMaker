@@ -45,6 +45,7 @@ struct SettingsView: View {
                 if model.settings.remindersOn {
                     Toggle("The day before", isOn: $model.settings.remindDayBefore).tint(.green)
                     Toggle("1 hour before", isOn: $model.settings.remindHourBefore).tint(.green)
+                    Toggle("Release day (Watchlist)", isOn: $model.settings.remindRelease).tint(.green)
                 }
                 if notificationsDenied {
                     Button("Notifications are off for Ticket Maker — open iPhone Settings") {
@@ -55,7 +56,7 @@ struct SettingsView: View {
             } header: {
                 Text("Reminders")
             } footer: {
-                Text("Reminders are scheduled on this iPhone for every upcoming ticket. No account or internet needed.")
+                Text("Reminders are scheduled on this iPhone for every upcoming ticket, and at 9 am on release day for Coming Soon films on your Watchlist. No account or internet needed.")
             }
 
             Section {

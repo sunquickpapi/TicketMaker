@@ -10,6 +10,7 @@ struct AppSettings: Codable, Equatable {
     var remindDayBefore = true
     var remindHourBefore = true
     var remindersOn = false          // turned on once the user allows notifications
+    var remindRelease = true         // Watchlist: remind on a Coming Soon film's release day
 
     private static let key = "settings.v1"
 
@@ -37,6 +38,24 @@ struct AppSettings: Codable, Equatable {
         let weekend = cal.nextDate(after: Date(), matching: DateComponents(weekday: 7), matchingPolicy: .nextTime) ?? Date()
         b.date = cal.date(bySettingHour: 20, minute: 30, second: 0, of: weekend) ?? weekend
         return b
+    }
+}
+
+extension AppSettings {
+    /// Reads saved settings field by field, so settings saved by an older version
+    /// (without a newer field) still load instead of resetting to defaults.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        func v<T: Decodable>(_ k: CodingKeys, _ fallback: T) -> T { (try? c.decodeIfPresent(T.self, forKey: k)) ?? fallback }
+        hostName = v(.hostName, hostName)
+        defaultStyle = v(.defaultStyle, defaultStyle)
+        defaultLang = v(.defaultLang, defaultLang)
+        defaultTheme = v(.defaultTheme, defaultTheme)
+        remindDayBefore = v(.remindDayBefore, remindDayBefore)
+        remindHourBefore = v(.remindHourBefore, remindHourBefore)
+        remindersOn = v(.remindersOn, remindersOn)
+        remindRelease = v(.remindRelease, remindRelease)
     }
 }
 

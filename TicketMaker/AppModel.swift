@@ -29,6 +29,9 @@ final class AppModel {
     var tmdbMessage = ""
     var hasTMDBKey: Bool { !tmdbKey.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// Films the user wants to see (Discover → Watchlist).
+    var watchlist: [WatchItem] = WatchlistStore.load()
+
     @ObservationIgnored private var reminderTask: Task<Void, Never>?
 
     /// The booking being edited. Reading/writing it goes straight to `bookings`.
@@ -96,7 +99,38 @@ final class AppModel {
 
     func saveSettings() {
         settings.save()
-        Task { for b in savedBookings { await Reminders.schedule(b, settings: settings) } }
+        Task {
+            for b in savedBookings { await Reminders.schedule(b, settings: settings) }
+            for w in watchlist { await ReleaseReminders.schedule(w, settings: settings) }
+        }
+    }
+
+    // MARK: Watchlist
+
+    func isWatching(_ movieID: Int) -> Bool { watchlist.contains { $0.id == movieID } }
+
+    /// Adds the film to the Watchlist (with a release-day reminder if it isn't out yet), or removes it.
+    func toggleWatch(_ movie: TMDB.Movie) {
+        if isWatching(movie.id) {
+            removeWatch(movie.id)
+        } else {
+            let item = WatchItem(movie)
+            watchlist.insert(item, at: 0)
+            WatchlistStore.save(watchlist)
+            let s = settings
+            Task { await ReleaseReminders.schedule(item, settings: s) }
+        }
+    }
+
+    func removeWatch(_ movieID: Int) {
+        watchlist.removeAll { $0.id == movieID }
+        WatchlistStore.save(watchlist)
+        ReleaseReminders.cancel(movieID)
+    }
+
+    /// A saved booking for this film, if the user already planned it.
+    func plannedBooking(for movieID: Int) -> Booking? {
+        savedBookings.filter { $0.tmdbID == movieID }.min { abs($0.date.timeIntervalSinceNow) < abs($1.date.timeIntervalSinceNow) }
     }
 
     // MARK: Choosing / creating bookings

@@ -35,7 +35,7 @@ struct MyTicketsView: View {
                 }
             }
             .sheet(isPresented: $showRecap) {
-                RecapView(stats: DiaryStats(watched: model.watched), owner: model.settings.hostName)
+                RecapView(stats: DiaryStats(watched: model.watched, me: model.settings.hostName), owner: model.settings.hostName)
             }
             .task {
                 // Open on the Diary when there is nothing coming up but films to look back on.
@@ -81,7 +81,7 @@ struct MyTicketsView: View {
     private var diaryList: some View {
         List {
             Section {
-                DiaryStatsCard(stats: DiaryStats(watched: model.watched)) { showRecap = true }
+                DiaryStatsCard(stats: DiaryStats(watched: model.watched, me: model.settings.hostName)) { showRecap = true }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
@@ -108,7 +108,7 @@ struct MyTicketsView: View {
         Button {
             path.append(DiaryRoute(id: b.id))
         } label: {
-            DiaryRow(booking: b)
+            DiaryRow(booking: b, me: model.settings.hostName)
         }
         .buttonStyle(.plain)
         .listRowBackground(Mono.card)

@@ -1,12 +1,19 @@
 import UIKit
 import SwiftUI
 
-/// Now Showing / Coming Soon in Malaysia, from TMDB. Pick a film to plan a movie night.
+/// Now Showing / Coming Soon in Malaysia, from TMDB, plus the user's Watchlist.
+/// Pick a film to plan a movie night or save it for later.
 struct DiscoverView: View {
     enum Feed: String, CaseIterable, Identifiable {
-        case nowShowing = "now_playing", comingSoon = "upcoming"
+        case nowShowing = "now_playing", comingSoon = "upcoming", watchlist = "watchlist"
         var id: String { rawValue }
-        var title: String { self == .nowShowing ? "Now Showing" : "Coming Soon" }
+        var title: String {
+            switch self {
+            case .nowShowing: "Now Showing"
+            case .comingSoon: "Coming Soon"
+            case .watchlist: "Watchlist"
+            }
+        }
     }
 
     @Environment(AppModel.self) private var model
@@ -36,17 +43,16 @@ struct DiscoverView: View {
                             }
                             .pickerStyle(.segmented)
 
-                            if loading && (movies[feed] ?? []).isEmpty {
+                            if feed == .watchlist {
+                                watchlistGrid
+                            } else if loading && (movies[feed] ?? []).isEmpty {
                                 ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
                             } else if !error.isEmpty && (movies[feed] ?? []).isEmpty {
                                 Text(error).font(.subheadline).foregroundStyle(Mono.secondary)
                                     .frame(maxWidth: .infinity).padding(.top, 40)
                             } else {
                                 LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                                    ForEach(movies[feed] ?? []) { m in
-                                        Button { selected = m } label: { PosterCard(movie: m) }
-                                            .buttonStyle(.plain)
-                                    }
+                                    ForEach(movies[feed] ?? []) { m in posterButton(m) }
                                 }
                             }
 
@@ -82,7 +88,70 @@ struct DiscoverView: View {
         }
     }
 
+    // MARK: Watchlist
+
+    private func posterButton(_ m: TMDB.Movie, note: String? = nil) -> some View {
+        let saved = model.isWatching(m.id)
+        return Button { selected = m } label: { PosterCard(movie: m, saved: saved, note: note) }
+            .buttonStyle(.plain)
+            .contextMenu {
+                Button { model.toggleWatch(m) } label: {
+                    saved ? Label("Remove from Watchlist", systemImage: "bookmark.slash")
+                          : Label("Want to watch", systemImage: "bookmark")
+                }
+            }
+    }
+
+    @ViewBuilder
+    private var watchlistGrid: some View {
+        let out = model.watchlist.filter(\.isOut)
+        let soon = model.watchlist.filter { !$0.isOut }.sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
+        if model.watchlist.isEmpty {
+            VStack(spacing: 10) {
+                Image(systemName: "bookmark")
+                    .font(.system(size: 34))
+                    .foregroundStyle(Mono.tertiary)
+                Text("Your watchlist is empty")
+                    .font(.headline)
+                    .foregroundStyle(Mono.text)
+                Text("Tap Want to watch on any film in Now Showing or Coming Soon. Coming Soon films get a reminder on release day.")
+                    .font(.subheadline)
+                    .foregroundStyle(Mono.secondary)
+                    .multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 50)
+            .padding(.horizontal, 12)
+        } else {
+            if !out.isEmpty { watchSection("In cinemas", out) }
+            if !soon.isEmpty { watchSection("Coming soon", soon) }
+            Text("Touch and hold a poster to remove it.")
+                .font(.footnote)
+                .foregroundStyle(Mono.tertiary)
+        }
+    }
+
+    private func watchSection(_ title: String, _ items: [WatchItem]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title.uppercased())
+                .font(.caption.weight(.medium))
+                .tracking(2)
+                .foregroundStyle(Mono.tertiary)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+                ForEach(items) { item in posterButton(item.movie, note: watchNote(item)) }
+            }
+        }
+    }
+
+    /// "Planned · Sat 20 Dec" when there's already a booking for the film.
+    private func watchNote(_ item: WatchItem) -> String? {
+        guard let b = model.plannedBooking(for: item.id) else { return nil }
+        return b.isPast ? "Watched" : "Planned · " + b.formatted("EEE d MMM")
+    }
+
     private func load(_ f: Feed, force: Bool = false) async {
+        guard f != .watchlist else { return }
         if !force, let cached = movies[f], !cached.isEmpty { return }
         loading = true
         error = ""
@@ -113,6 +182,8 @@ extension ISO8601DateFormatter {
 
 private struct PosterCard: View {
     let movie: TMDB.Movie
+    var saved = false
+    var note: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -130,6 +201,18 @@ private struct PosterCard: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Mono.hairline, lineWidth: 1))
+            .overlay(alignment: .topTrailing) {
+                if saved {
+                    Image(systemName: "bookmark.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.black)
+                        .frame(width: 26, height: 26)
+                        .background(.white, in: Circle())
+                        .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                        .padding(6)
+                        .accessibilityLabel("On your watchlist")
+                }
+            }
 
             Text(movie.title)
                 .font(.subheadline.weight(.semibold))
@@ -139,6 +222,12 @@ private struct PosterCard: View {
                 Text(DiscoverDate.short(d))
                     .font(.caption)
                     .foregroundStyle(Mono.tertiary)
+            }
+            if let note {
+                Text(note)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Mono.text)
+                    .lineLimit(1)
             }
         }
         .accessibilityElement(children: .combine)
@@ -209,7 +298,27 @@ private struct MovieSheet: View {
                 .buttonStyle(MonoButtonStyle())
                 .disabled(planning)
 
-                Text("Starts a new ticket with this film’s title and poster. Add the cinema and seats, or paste your receipt once you’ve booked.")
+                let watching = model.isWatching(movie.id)
+                Button { model.toggleWatch(movie) } label: {
+                    Label(watching ? "On your watchlist" : "Want to watch",
+                          systemImage: watching ? "bookmark.fill" : "bookmark")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(Mono.text)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .overlay(Capsule().strokeBorder(Mono.strongLine, lineWidth: 1))
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: watching)
+                .accessibilityHint(watching ? "Removes this film from your watchlist" : "Saves this film to your watchlist")
+
+                if let b = model.plannedBooking(for: movie.id), !b.isPast {
+                    Label("You already have tickets for \(b.formatted("EEE d MMM")).", systemImage: "ticket")
+                        .font(.footnote)
+                        .foregroundStyle(Mono.secondary)
+                }
+
+                Text(footnote(watching: watching))
                     .font(.footnote)
                     .foregroundStyle(Mono.tertiary)
             }
@@ -217,5 +326,16 @@ private struct MovieSheet: View {
         }
         .background(Mono.background.ignoresSafeArea())
         .task { details = try? await TMDB.details(movie.id, key: model.tmdbKey) }
+    }
+
+    private func footnote(watching: Bool) -> String {
+        let plan = "Plan a movie night starts a new ticket with this film’s title and poster. Add the cinema and seats, or paste your receipt once you’ve booked."
+        guard watching, let at = ReleaseReminders.fireDate(WatchItem(movie)) else { return plan }
+        guard model.settings.remindersOn && model.settings.remindRelease else {
+            return "Turn on Reminders in Settings to get a reminder on release day. " + plan
+        }
+        let f = DateFormatter()
+        f.dateFormat = "EEE d MMM"
+        return "We’ll remind you at 9 am on \(f.string(from: at)), when it’s out. " + plan
     }
 }

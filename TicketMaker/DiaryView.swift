@@ -16,12 +16,18 @@ enum TicketsSegment: String, CaseIterable {
 }
 
 extension Booking {
-    /// People who came, without the host: guest names from the seats, each once.
-    var companions: [String] {
-        let hostKey = host.trimmingCharacters(in: .whitespaces).lowercased()
+    /// One ticket means you went on your own.
+    var isSolo: Bool { seatList.count <= 1 }
+
+    /// People who came with you: guest names on the seats, without the host or you (`me` is
+    /// Settings → Your name), each once. Empty for a single ticket, which is always yours.
+    func companions(me: String = "") -> [String] {
+        guard !isSolo else { return [] }
+        let skip = Set([host, me].map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
         var seen = Set<String>()
         return seatList.map { guest(for: $0) }.filter { name in
-            !name.isEmpty && name.lowercased() != hostKey && seen.insert(name.lowercased()).inserted
+            let key = name.lowercased()
+            return !name.isEmpty && !skip.contains(key) && seen.insert(key).inserted
         }
     }
 
@@ -42,7 +48,7 @@ struct DiaryStats {
     let perMonth: [Int]           // 12 counts, January first
     let topRated: Booking?
 
-    init(watched: [Booking], year: Int = Calendar.current.component(.year, from: Date())) {
+    init(watched: [Booking], me: String = "", year: Int = Calendar.current.component(.year, from: Date())) {
         let cal = Calendar.current
         self.year = year
         let films = watched.filter { cal.component(.year, from: $0.date) == year }
@@ -67,7 +73,7 @@ struct DiaryStats {
         let cinema = top(films.map { $0.cinema.trimmingCharacters(in: .whitespaces) })
         topCinema = cinema.name
         topCinemaVisits = cinema.count
-        let buddy = top(films.flatMap(\.companions))
+        let buddy = top(films.flatMap { $0.companions(me: me) })
         self.buddy = buddy.name
         buddyNights = buddy.count
         perMonth = (1...12).map { m in films.filter { cal.component(.month, from: $0.date) == m }.count }
@@ -215,6 +221,7 @@ struct DiaryStatsCard: View {
 
 struct DiaryRow: View {
     let booking: Booking
+    var me = ""
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -251,10 +258,10 @@ struct DiaryRow: View {
     }
 
     private var whenLine: String {
-        let people = booking.companions
+        let people = booking.companions(me: me)
         return [booking.formatted("EEE d MMM"),
                 booking.cinema,
-                people.isEmpty ? "" : "with " + people.joined(separator: ", ")]
+                booking.isSolo ? "solo" : (people.isEmpty ? "" : "with " + people.joined(separator: ", "))]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
     }
@@ -355,17 +362,27 @@ struct DiaryEntryView: View {
                         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Mono.hairline, lineWidth: 1))
                 }
 
-                section("Watched with") {
+                section(b.isSolo ? "Watched" : "Watched with") {
+                    let me = model.settings.hostName.trimmingCharacters(in: .whitespaces)
                     let host = b.host.trimmingCharacters(in: .whitespaces)
-                    let people = b.companions
-                    if host.isEmpty && people.isEmpty {
-                        Text("No names on these tickets.")
-                            .font(.subheadline)
-                            .foregroundStyle(Mono.secondary)
-                    } else {
+                    let invitedBySomeoneElse = !host.isEmpty && host.lowercased() != me.lowercased()
+                    if b.isSolo {
+                        // One ticket: it's yours. Show who invited you only if it wasn't you.
                         ChipFlow(spacing: 8) {
-                            if !host.isEmpty { chip("\(host) · host", filled: true) }
-                            ForEach(people, id: \.self) { chip($0, filled: false) }
+                            chip("Solo", filled: true)
+                            if invitedBySomeoneElse { chip("Invited by \(host)", filled: false) }
+                        }
+                    } else {
+                        let people = b.companions(me: me)
+                        if host.isEmpty && people.isEmpty {
+                            Text("No names on these tickets.")
+                                .font(.subheadline)
+                                .foregroundStyle(Mono.secondary)
+                        } else {
+                            ChipFlow(spacing: 8) {
+                                if !host.isEmpty { chip("\(host) · host", filled: true) }
+                                ForEach(people, id: \.self) { chip($0, filled: false) }
+                            }
                         }
                     }
                 }
@@ -444,7 +461,8 @@ struct DiaryEntryView: View {
         var lines = ["🎬 \(b.displayTitle)"]
         if b.rating > 0 { lines.append(String(repeating: "★", count: b.rating) + String(repeating: "☆", count: 5 - b.rating)) }
         lines.append([b.formatted("EEE d MMM yyyy"), b.cinema].filter { !$0.isEmpty }.joined(separator: " · "))
-        if !b.companions.isEmpty { lines.append("with " + b.companions.joined(separator: ", ")) }
+        let people = b.companions(me: model.settings.hostName)
+        if b.isSolo { lines.append("Solo movie night") } else if !people.isEmpty { lines.append("with " + people.joined(separator: ", ")) }
         let text = b.diaryNote.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty { lines.append("\n“\(text)”") }
         var items: [Any] = [lines.joined(separator: "\n")]
