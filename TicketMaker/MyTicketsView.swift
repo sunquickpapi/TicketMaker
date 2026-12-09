@@ -7,6 +7,8 @@ struct MyTicketsView: View {
     @Binding var tab: AppTab
     @State private var path = NavigationPath()
     @State private var pendingDelete: Booking?
+    @State private var choosing: [Booking]?          // same show, several bookings: which to open
+    @State private var deletingGroup: [Booking]?     // same show, several bookings: which to delete
     @State private var segment: TicketsSegment = .upcoming
     @State private var pickedSegment = false
     @State private var showRecap = false
@@ -18,7 +20,7 @@ struct MyTicketsView: View {
                     emptyState
                 } else {
                     VStack(spacing: 0) {
-                        SegmentSwitch(selection: $segment, upcomingCount: model.upcoming.count)
+                        SegmentSwitch(selection: $segment, upcomingCount: model.upcomingSessions.count)
                             .padding(.horizontal, 20)
                             .padding(.bottom, 4)
                         if segment == .upcoming { upcomingList } else { diaryList }
@@ -43,6 +45,23 @@ struct MyTicketsView: View {
                 pickedSegment = true
                 if model.upcoming.isEmpty && !model.watched.isEmpty { segment = .diary }
             }
+            .confirmationDialog("Open which booking?", isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
+                                titleVisibility: .visible, presenting: choosing) { group in
+                ForEach(group) { b in
+                    Button(seatsLabel([b])) { model.select(b.id); path.append(b.id) }
+                }
+            } message: { _ in
+                Text("These bookings are for the same show.")
+            }
+            .confirmationDialog("Delete which booking?", isPresented: Binding(get: { deletingGroup != nil }, set: { if !$0 { deletingGroup = nil } }),
+                                titleVisibility: .visible, presenting: deletingGroup) { group in
+                ForEach(group) { b in
+                    Button("Delete \(seatsLabel([b]))", role: .destructive) { model.delete(b.id) }
+                }
+                Button("Delete all \(group.count)", role: .destructive) { for b in group { model.delete(b.id) } }
+            } message: { _ in
+                Text("Their tickets and reminders are removed from this iPhone. Images you already saved to Photos stay.")
+            }
             .confirmationDialog("Delete this booking?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                                 titleVisibility: .visible, presenting: pendingDelete) { b in
                 Button("Delete \(b.title.isEmpty ? "booking" : b.title)", role: .destructive) { model.delete(b.id) }
@@ -64,7 +83,7 @@ struct MyTicketsView: View {
                 }
             } else {
                 Section {
-                    ForEach(model.upcoming) { row($0) }
+                    ForEach(model.upcomingSessions, id: \.first!.id) { row($0) }
                 }
                 Section {
                     Text("Swipe left on a ticket to delete or duplicate it.")
@@ -114,6 +133,7 @@ struct MyTicketsView: View {
         .listRowBackground(Mono.card)
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
+                .tint(.red)
         }
         .contextMenu {
             Button { path.append(DiaryRoute(id: b.id)) } label: { Label("Open entry", systemImage: "book") }
@@ -131,10 +151,12 @@ struct MyTicketsView: View {
             .foregroundStyle(Mono.tertiary)
     }
 
-    private func row(_ b: Booking) -> some View {
-        Button {
-            model.select(b.id)
-            path.append(b.id)
+    /// One row per show. Several bookings for the same show (e.g. two receipts) share a row.
+    private func row(_ group: [Booking]) -> some View {
+        let b = group[0]
+        let tickets = ticketCount(group)
+        return Button {
+            open(group)
         } label: {
             HStack(spacing: 14) {
                 PosterThumb(booking: b)
@@ -147,18 +169,26 @@ struct MyTicketsView: View {
                     Text(b.formatted(b.hasTime ? "EEE d MMM · h:mm a" : "EEE d MMM yyyy"))
                         .font(.subheadline)
                         .foregroundStyle(Mono.secondary)
-                    Text(detailLine(b))
+                    Text(detailLine(group))
                         .font(.caption)
                         .foregroundStyle(Mono.tertiary)
                         .lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Text(b.countdown)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(b.isPast ? Mono.tertiary : Mono.inverseText)
-                    .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(b.isPast ? Color.clear : Mono.inverse, in: Capsule())
-                    .overlay(Capsule().strokeBorder(b.isPast ? Mono.hairline : .clear, lineWidth: 1))
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(b.countdown)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(b.isPast ? Mono.tertiary : Mono.inverseText)
+                        .padding(.horizontal, 8).padding(.vertical, 4)
+                        .background(b.isPast ? Color.clear : Mono.inverse, in: Capsule())
+                        .overlay(Capsule().strokeBorder(b.isPast ? Mono.hairline : .clear, lineWidth: 1))
+                    if tickets > 1 {
+                        Text("\(tickets) tickets")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Mono.secondary)
+                            .padding(.leading, 8)
+                    }
+                }
             }
             .padding(.vertical, 4)
             .contentShape(Rectangle())
@@ -166,25 +196,68 @@ struct MyTicketsView: View {
         .buttonStyle(.plain)
         .listRowBackground(Mono.card)
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
-            Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-                .tint(.gray)
+            Button(role: .destructive) { askDelete(group) } label: { Label("Delete", systemImage: "trash") }
+                .tint(.red)
+            if group.count == 1 {
+                Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                    .tint(.gray)
+            }
         }
         .contextMenu {
-            Button { model.select(b.id); path.append(b.id) } label: { Label("Open", systemImage: "ticket") }
-            Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
-            Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
+            if group.count == 1 {
+                Button { open(group) } label: { Label("Open", systemImage: "ticket") }
+                Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+            } else {
+                ForEach(group) { one in
+                    Button { model.select(one.id); path.append(one.id) } label: { Label("Open \(seatsLabel([one]))", systemImage: "ticket") }
+                }
+            }
+            Button(role: .destructive) { askDelete(group) } label: { Label("Delete", systemImage: "trash") }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens this booking")
+        .accessibilityHint(group.count == 1 ? "Opens this booking" : "Choose which booking to open")
     }
 
-    private func detailLine(_ b: Booking) -> String {
-        let seats = b.seatList.map(\.code).filter { !$0.isEmpty }
+    private func open(_ group: [Booking]) {
+        if group.count == 1 {
+            model.select(group[0].id)
+            path.append(group[0].id)
+        } else {
+            choosing = group
+        }
+    }
+
+    private func askDelete(_ group: [Booking]) {
+        if group.count == 1 { pendingDelete = group[0] } else { deletingGroup = group }
+    }
+
+    /// Every seat in the group, each once (a seat in two bookings counts once).
+    private func uniqueSeats(_ group: [Booking]) -> [String] {
+        var seen = Set<String>()
+        return group.flatMap { $0.seatList.map(\.code) }
+            .filter { !$0.isEmpty && seen.insert($0.uppercased()).inserted }
+    }
+
+    /// Tickets for the show: one per different seat, plus one for each booking with no seat codes.
+    private func ticketCount(_ group: [Booking]) -> Int {
+        uniqueSeats(group).count + group.filter { $0.seatList.allSatisfy { $0.code.isEmpty } }.count
+    }
+
+    /// "Seats F10, F11" / "Seat F12" / "Booking 12345678" when there are no seat codes.
+    private func seatsLabel(_ group: [Booking]) -> String {
+        let codes = uniqueSeats(group)
+        if codes.isEmpty { return group.count == 1 ? "Booking \(group[0].bookingNo)" : "\(group.count) bookings" }
+        return codes.count == 1 ? "Seat \(codes[0])" : "Seats \(codes.joined(separator: ", "))"
+    }
+
+    private func detailLine(_ group: [Booking]) -> String {
+        let b = group[0]
+        let codes = uniqueSeats(group)
+        let styles = Set(group.map(\.style))
         return [b.cinema,
                 b.hall.isEmpty ? "" : "Hall \(b.hallNumber)",
-                seats.isEmpty ? "" : (seats.count == 1 ? "Seat \(seats[0])" : "\(seats.count) seats · \(seats.joined(separator: ", "))"),
-                b.style.name]
+                codes.isEmpty ? "" : seatsLabel(group),
+                styles.count == 1 ? b.style.name : ""]
             .filter { !$0.isEmpty }
             .joined(separator: " · ")
     }
@@ -226,5 +299,29 @@ struct PosterThumb: View {
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Mono.hairline, lineWidth: 1))
         .task(id: booking.tmdbID) { image = PosterStore.load(booking.tmdbID) }
         .accessibilityHidden(true)
+    }
+}
+
+extension Booking {
+    /// Same film, same show time, same cinema and hall — e.g. two receipts for one movie night.
+    func sameShow(as other: Booking) -> Bool {
+        func norm(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces).lowercased() }
+        return !norm(title).isEmpty && norm(title) == norm(other.title)
+            && norm(cinema) == norm(other.cinema) && norm(hall) == norm(other.hall)
+            && hasTime == other.hasTime
+            && (hasTime ? abs(date.timeIntervalSince(other.date)) < 60
+                        : Calendar.current.isDate(date, inSameDayAs: other.date))
+    }
+}
+
+extension AppModel {
+    /// Upcoming bookings grouped by show, soonest first.
+    var upcomingSessions: [[Booking]] {
+        var groups: [[Booking]] = []
+        for b in upcoming {
+            if let i = groups.firstIndex(where: { $0[0].sameShow(as: b) }) { groups[i].append(b) }
+            else { groups.append([b]) }
+        }
+        return groups
     }
 }

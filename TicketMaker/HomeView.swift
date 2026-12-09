@@ -20,7 +20,7 @@ struct RootView: View {
                     .tag(AppTab.create)
                 MyTicketsView(tab: $tab)
                     .tabItem { Label("My Tickets", systemImage: "rectangle.stack") }
-                    .badge(model.upcoming.count)
+                    .badge(model.upcomingSessions.count)
                     .tag(AppTab.tickets)
                 DiscoverView()
                     .tabItem { Label("Discover", systemImage: "popcorn") }
