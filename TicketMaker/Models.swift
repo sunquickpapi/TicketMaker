@@ -188,6 +188,10 @@ struct Booking: Codable, Equatable, Identifiable {
     var releaseYear = ""
     var usePoster = true         // Film Festival: show the poster instead of the artwork
 
+    // Movie Diary (filled in after the show)
+    var rating = 0               // 0 = not rated yet, 1–5 stars
+    var diaryNote = ""
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
     var duration: TimeInterval { TimeInterval(((runtime ?? 135) + 15) * 60) }
 
@@ -387,6 +391,7 @@ extension Booking {
         tmdbID = v(.tmdbID, tmdbID); posterPath = v(.posterPath, posterPath); runtime = v(.runtime, runtime)
         certification = v(.certification, certification); genres = v(.genres, genres)
         releaseYear = v(.releaseYear, releaseYear); usePoster = v(.usePoster, usePoster)
+        rating = v(.rating, rating); diaryNote = v(.diaryNote, diaryNote)
     }
 }
 

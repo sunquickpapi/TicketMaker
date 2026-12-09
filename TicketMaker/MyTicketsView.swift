@@ -1,12 +1,15 @@
 import UIKit
 import SwiftUI
 
-/// Every booking the user has made: upcoming first (with a countdown), then watched.
+/// Every booking the user has made: Upcoming (with a countdown) or the Diary of films already watched.
 struct MyTicketsView: View {
     @Environment(AppModel.self) private var model
     @Binding var tab: AppTab
-    @State private var path: [UUID] = []
+    @State private var path = NavigationPath()
     @State private var pendingDelete: Booking?
+    @State private var segment: TicketsSegment = .upcoming
+    @State private var pickedSegment = false
+    @State private var showRecap = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -14,31 +17,32 @@ struct MyTicketsView: View {
                 if model.savedBookings.isEmpty {
                     emptyState
                 } else {
-                    List {
-                        if !model.upcoming.isEmpty {
-                            Section {
-                                ForEach(model.upcoming) { row($0) }
-                            } header: { header("Upcoming") }
-                        }
-                        if !model.watched.isEmpty {
-                            Section {
-                                ForEach(model.watched) { row($0) }
-                            } header: { header("Watched") }
-                        }
-                        Section {
-                            Text("Swipe left on a ticket to delete or duplicate it.")
-                                .font(.footnote)
-                                .foregroundStyle(Mono.tertiary)
-                                .listRowBackground(Color.clear)
-                        }
+                    VStack(spacing: 0) {
+                        SegmentSwitch(selection: $segment, upcomingCount: model.upcoming.count)
+                            .padding(.horizontal, 20)
+                            .padding(.bottom, 4)
+                        if segment == .upcoming { upcomingList } else { diaryList }
                     }
-                    .listStyle(.insetGrouped)
-                    .scrollContentBackground(.hidden)
                 }
             }
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("My Tickets")
             .navigationDestination(for: UUID.self) { _ in EditorView().modifier(StandardAppearance()) }
+            .navigationDestination(for: DiaryRoute.self) { route in
+                DiaryEntryView(id: route.id) {
+                    model.select(route.id)
+                    path.append(route.id)
+                }
+            }
+            .sheet(isPresented: $showRecap) {
+                RecapView(stats: DiaryStats(watched: model.watched), owner: model.settings.hostName)
+            }
+            .task {
+                // Open on the Diary when there is nothing coming up but films to look back on.
+                guard !pickedSegment else { return }
+                pickedSegment = true
+                if model.upcoming.isEmpty && !model.watched.isEmpty { segment = .diary }
+            }
             .confirmationDialog("Delete this booking?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                                 titleVisibility: .visible, presenting: pendingDelete) { b in
                 Button("Delete \(b.title.isEmpty ? "booking" : b.title)", role: .destructive) { model.delete(b.id) }
@@ -47,6 +51,77 @@ struct MyTicketsView: View {
             }
             .modifier(MonoPage(title: "My Tickets"))
         }
+    }
+
+    private var upcomingList: some View {
+        List {
+            if model.upcoming.isEmpty {
+                Section {
+                    Text("No movie nights coming up. Films you’ve watched are in your Diary.")
+                        .font(.subheadline)
+                        .foregroundStyle(Mono.secondary)
+                        .listRowBackground(Mono.card)
+                }
+            } else {
+                Section {
+                    ForEach(model.upcoming) { row($0) }
+                }
+                Section {
+                    Text("Swipe left on a ticket to delete or duplicate it.")
+                        .font(.footnote)
+                        .foregroundStyle(Mono.tertiary)
+                        .listRowBackground(Color.clear)
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private var diaryList: some View {
+        List {
+            Section {
+                DiaryStatsCard(stats: DiaryStats(watched: model.watched)) { showRecap = true }
+                    .listRowInsets(EdgeInsets())
+                    .listRowBackground(Color.clear)
+            }
+            if model.watched.isEmpty {
+                Section {
+                    Text("Films move here after the show, so you can rate them and add a note.")
+                        .font(.subheadline)
+                        .foregroundStyle(Mono.secondary)
+                        .listRowBackground(Mono.card)
+                }
+            } else {
+                ForEach(DiaryMonth.group(model.watched)) { month in
+                    Section {
+                        ForEach(month.films) { diaryRow($0) }
+                    } header: { header(month.title) }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func diaryRow(_ b: Booking) -> some View {
+        Button {
+            path.append(DiaryRoute(id: b.id))
+        } label: {
+            DiaryRow(booking: b)
+        }
+        .buttonStyle(.plain)
+        .listRowBackground(Mono.card)
+        .swipeActions(edge: .trailing) {
+            Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
+        }
+        .contextMenu {
+            Button { path.append(DiaryRoute(id: b.id)) } label: { Label("Open entry", systemImage: "book") }
+            Button { model.select(b.id); path.append(b.id) } label: { Label("Open tickets", systemImage: "ticket") }
+            Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens this diary entry")
     }
 
     private func header(_ text: String) -> some View {

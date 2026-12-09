@@ -131,12 +131,20 @@ final class AppModel {
         status = "Add your cinema and seats, or paste the receipt once you've booked."
     }
 
+    /// Changes one saved booking in place (used by the Movie Diary for rating and note).
+    func update(_ id: UUID, _ change: (inout Booking) -> Void) {
+        guard let i = bookings.firstIndex(where: { $0.id == id }) else { return }
+        change(&bookings[i])
+    }
+
     func duplicate(_ id: UUID) {
         guard var copy = bookings.first(where: { $0.id == id }) else { return }
         copy.id = UUID()
         copy.createdAt = Date()
         copy.guests = [:]
         copy.hostSeat = ""
+        copy.rating = 0
+        copy.diaryNote = ""
         bookings.insert(copy, at: 0)
         save()
     }
