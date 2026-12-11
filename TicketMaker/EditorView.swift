@@ -17,6 +17,8 @@ struct EditorView: View {
     @State private var pendingFocus: Field?
     @State private var photosDenied = false
     @State private var confirmReset = false
+    @State private var confirmLeave = false
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: Field?
@@ -39,7 +41,27 @@ struct EditorView: View {
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { actionBar }
             .toolbar(.hidden, for: .tabBar)   // the editor gets the full screen
+            // Not saved yet: Back asks first, so a scanned receipt is never lost by accident.
+            .navigationBarBackButtonHidden(model.bookingNeedsSave)
+            .confirmationDialog("Save this booking to My Tickets?", isPresented: $confirmLeave, titleVisibility: .visible) {
+                Button("Save to My Tickets") { model.saveToMyTickets(); dismiss() }
+                Button("Discard", role: .destructive) { model.delete(model.currentID); dismiss() }
+                Button("Keep editing", role: .cancel) {}
+            } message: {
+                Text("It isn’t in My Tickets yet.")
+            }
             .toolbar {
+                if model.bookingNeedsSave {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { confirmLeave = true } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "chevron.backward").fontWeight(.semibold)
+                                Text("Back")
+                            }
+                        }
+                        .accessibilityLabel("Back")
+                    }
+                }
                 ToolbarItemGroup(placement: .keyboard) {
                     Spacer()
                     Button("Done") { focus = nil }
@@ -496,11 +518,21 @@ struct EditorView: View {
     private var actionBar: some View {
         let count = model.booking.seatList.count
         return HStack(spacing: 8) {
-            Button { saveToPhotos() } label: {
-                Label(count > 1 ? "Save \(count)" : "Save", systemImage: "square.and.arrow.down")
-                    .frame(maxWidth: .infinity)
+            if model.booking.isSaved {
+                Button { saveToPhotos() } label: {
+                    Label(count > 1 ? "Save \(count)" : "Save", systemImage: "square.and.arrow.down")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .accessibilityLabel(count > 1 ? "Save \(count) tickets to Photos" : "Save ticket to Photos")
+            } else {
+                Button { model.saveToMyTickets() } label: {
+                    Label("Save to My Tickets", systemImage: "checkmark")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.booking.isDraft)
             }
-            .buttonStyle(.borderedProminent)
             Button { share = ShareSet(items: model.renderAll()) } label: {
                 Image(systemName: "square.and.arrow.up").frame(minWidth: 28)
             }

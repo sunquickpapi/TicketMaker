@@ -71,7 +71,7 @@ enum Reminders {
         let center = UNUserNotificationCenter.current()
         let ids = ["\(b.id.uuidString)-day", "\(b.id.uuidString)-hour"]
         center.removePendingNotificationRequests(withIdentifiers: ids)
-        guard settings.remindersOn, !b.isDraft, b.date > Date() else { return }
+        guard settings.remindersOn, !b.isDraft, b.isSaved, b.date > Date() else { return }
         let status = await center.notificationSettings().authorizationStatus
         guard status == .authorized || status == .provisional else { return }
 

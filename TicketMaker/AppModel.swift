@@ -45,7 +45,9 @@ final class AppModel {
     }
 
     /// Bookings shown in My Tickets: filled-in ones, soonest first.
-    var savedBookings: [Booking] { bookings.filter { !$0.isDraft } }
+    var savedBookings: [Booking] { bookings.filter { !$0.isDraft && $0.isSaved } }
+    /// The booking in the editor has details but hasn't been saved to My Tickets yet.
+    var bookingNeedsSave: Bool { !booking.isDraft && !booking.isSaved }
     var upcoming: [Booking] { savedBookings.filter { !$0.isPast }.sorted { $0.date < $1.date } }
     var watched: [Booking] { savedBookings.filter { $0.isPast }.sorted { $0.date > $1.date } }
     var hasSavedBooking: Bool { !savedBookings.isEmpty }
@@ -145,7 +147,7 @@ final class AppModel {
 
     /// Starts a new, empty booking (drops an untouched draft first).
     func startNew(style: TicketStyle? = nil) {
-        bookings.removeAll { $0.isDraft }
+        bookings.removeAll { $0.isDraft || !$0.isSaved }   // leftovers that were never saved
         let b = settings.newBooking(style: style)
         bookings.insert(b, at: 0)
         currentID = b.id
@@ -181,6 +183,14 @@ final class AppModel {
         copy.diaryNote = ""
         bookings.insert(copy, at: 0)
         save()
+    }
+
+    /// "Save to My Tickets": the booking appears in My Tickets and its reminders are set.
+    func saveToMyTickets() {
+        var b = booking
+        b.isSaved = true
+        booking = b
+        status = "Saved to My Tickets."
     }
 
     func delete(_ id: UUID) {

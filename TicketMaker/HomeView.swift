@@ -308,10 +308,10 @@ struct HomeView: View {
         path.append(style)
     }
 
-    /// The booking "Continue" reopens: the one being edited, else the newest saved one.
+    /// "Continue" only for a booking that has details but hasn't been saved to My Tickets yet.
+    /// Saved bookings live in My Tickets, so nothing is left to continue.
     private var continueTarget: Booking? {
-        if !model.booking.isDraft { return model.booking }
-        return model.savedBookings.max { $0.createdAt < $1.createdAt }
+        model.bookingNeedsSave ? model.booking : nil
     }
 
     private func continueCard(_ b: Booking) -> some View {
@@ -323,7 +323,7 @@ struct HomeView: View {
                 .background(Mono.inverse, in: RoundedRectangle(cornerRadius: 12))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Continue your tickets").font(.headline).foregroundStyle(Mono.text)
-                Text([b.title, b.style.name].filter { !$0.isEmpty }.joined(separator: " · "))
+                Text(["Not saved yet", b.title, b.style.name].filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(Mono.secondary)
                     .lineLimit(1)
