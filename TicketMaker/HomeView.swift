@@ -3,7 +3,7 @@ import SwiftUI
 
 // MARK: - Root: loading screen, then the four tabs
 
-enum AppTab: Hashable { case create, tickets, discover, settings }
+enum AppTab: Hashable { case create, tickets, discover, friends, settings }
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
@@ -25,6 +25,9 @@ struct RootView: View {
                 DiscoverView()
                     .tabItem { Label("Discover", systemImage: "popcorn") }
                     .tag(AppTab.discover)
+                FriendsView(tab: $tab)
+                    .tabItem { Label("Friends", systemImage: "person.2") }
+                    .tag(AppTab.friends)
                 NavigationStack { SettingsView() }
                     .tabItem { Label("Settings", systemImage: "gearshape") }
                     .tag(AppTab.settings)

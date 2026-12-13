@@ -627,6 +627,28 @@ struct GuestNamesSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if !suggestions.isEmpty {
+                    Section {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(suggestions, id: \.self) { name in
+                                    Button { pick(name) } label: {
+                                        Label(name, systemImage: "plus")
+                                            .font(.subheadline.weight(.semibold))
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .buttonBorderShape(.capsule)
+                                    .accessibilityHint("Adds \(name) to the next empty seat")
+                                }
+                            }
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 10)
+                        }
+                        .listRowInsets(EdgeInsets())
+                    } header: {
+                        Text("Tap a friend")
+                    }
+                }
                 if shared {
                     Section {
                         Picker("Host sits in", selection: $hostSeat) {
@@ -698,6 +720,28 @@ struct GuestNamesSheet: View {
             Label(shared && seat.code == hostSeat ? "\(seat.code) · Host" : seat.code,
                   systemImage: shared && seat.code == hostSeat ? "star.fill" : "chair")
         }
+    }
+
+    /// Friends not already on this booking, most movie nights first.
+    private var suggestions: [String] {
+        let used = Set((Array(names.values) + [hostOnly]).map { $0.trimmingCharacters(in: .whitespaces).lowercased() })
+        return model.friends.map(\.name).filter { !used.contains($0.lowercased()) }
+    }
+
+    /// Puts the tapped name in the seat being typed in, else the first empty seat
+    /// (guests' seats before the host's), then moves on to the next empty one.
+    private func pick(_ name: String) {
+        if let f = focused, f != "host", seats.contains(where: { $0.code == f }),
+           (names[f] ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
+            names[f] = name
+        } else if focused == "host", hostOnly.trimmingCharacters(in: .whitespaces).isEmpty {
+            hostOnly = name
+        } else {
+            let empty = seats.map(\.code).filter { (names[$0] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+            let target = empty.first { !shared || $0 != hostSeat } ?? empty.first
+            if let target { names[target] = name } else if !shared, hostOnly.isEmpty { hostOnly = name } else { return }
+        }
+        focused = seats.first { (names[$0.code] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }?.code
     }
 
     private func next(after i: Int) {
