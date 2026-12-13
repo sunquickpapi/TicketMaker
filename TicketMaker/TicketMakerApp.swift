@@ -4,7 +4,7 @@ import CoreText
 
 @main
 struct TicketMakerApp: App {
-    @State private var model = AppModel()
+    @State private var model = AppModel.shared
 
     init() {
         FontLoader.registerBundledFonts()

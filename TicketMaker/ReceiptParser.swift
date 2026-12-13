@@ -38,10 +38,10 @@ enum ReceiptParser {
 
     private static let labels: [(key: String, pattern: String)] = [
         ("title", "^(movie|film|title|tajuk|movie title|movie name)$"),
-        ("cinema", "^(cinema|cinemas|location|venue|pawagam|panggung|outlet)$"),
-        ("date", "^(date|show ?date|tarikh)$"),
-        ("time", "^(time|show ?time|masa|session)$"),
-        ("hall", "^(hall|dewan|screen|auditorium|theatre|house)$"),
+        ("cinema", "^(cinema|cinemas|cinema name|location|venue|pawagam|panggung|outlet)$"),
+        ("date", "^(date|show ?date|movie date|tarikh)$"),
+        ("time", "^(time|show ?time|movie time|masa|session)$"),
+        ("hall", "^(hall|hall name|dewan|screen|auditorium|theatre|house)$"),
         ("ttype", "^(ticket ?types?|jenis tiket|tickets?)$"),
         ("seats", "^(seats?|seat\\(s\\)|seat no\\.?|seat numbers?|kerusi|tempat duduk)$"),
         ("ticket", "^(booking ?(id|no\\.?|number|ref(erence)?|code)?|reference( no\\.?)?|ref( no\\.?)?|order ?(id|no\\.?)|transaction ?(id|no\\.?)|confirmation( id| no\\.?| number| code)?)$"),
@@ -63,10 +63,10 @@ enum ReceiptParser {
     /// "licket lype" (Ticket Type), "Seats(s)" (Seat(s)) or "Cinerna" (Cinema).
     private static let canonicalLabels: [(key: String, words: [String])] = [
         ("title", ["movie", "film", "movietitle", "moviename", "tajuk"]),
-        ("cinema", ["cinema", "cinemas", "location", "venue", "pawagam", "panggung", "outlet"]),
-        ("date", ["date", "showdate", "tarikh"]),
-        ("time", ["time", "showtime", "session", "masa"]),
-        ("hall", ["hall", "dewan", "screen", "auditorium", "theatre"]),
+        ("cinema", ["cinema", "cinemas", "cinemaname", "location", "venue", "pawagam", "panggung", "outlet"]),
+        ("date", ["date", "showdate", "moviedate", "tarikh"]),
+        ("time", ["time", "showtime", "movietime", "session", "masa"]),
+        ("hall", ["hall", "hallname", "dewan", "screen", "auditorium", "theatre"]),
         ("ttype", ["tickettype", "tickettypes", "tickets", "jenistiket"]),
         ("seats", ["seat", "seats", "seatss", "seatno", "seatnumber", "seatnumbers", "kerusi", "tempatduduk"]),
         ("ticket", ["bookingid", "bookingno", "bookingnumber", "bookingref", "bookingreference", "bookingcode",

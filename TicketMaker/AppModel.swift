@@ -4,6 +4,9 @@ import Observation
 
 @Observable
 final class AppModel {
+    /// One model for the app and its Shortcuts actions, so an import shows up straight away.
+    static let shared = AppModel()
+
     /// Every booking the user has made (newest first once sorted for display).
     var bookings: [Booking] = []
     /// The booking open in the editor.
@@ -250,6 +253,80 @@ final class AppModel {
 
     /// Reads `receipt` and fills the booking. Returns the names of key details the receipt lacked.
     @discardableResult
+    /// Writes what a receipt gave into a booking (title, cinema, hall, seats, type, number, date and time).
+    static func apply(_ p: ParsedReceipt, to b: inout Booking) {
+        b.title = p.title ?? ""
+        b.cinema = p.cinema ?? ""
+        b.place = p.place ?? ""
+        b.hall = p.hall ?? ""
+        b.seats = p.seats.joined(separator: ", ")
+        b.ticketType = p.ticketType ?? ""
+        b.screen = p.screen ?? ""
+        b.bookingNo = p.bookingNo ?? Booking.randomNumber()
+        let cal = Calendar.current
+        if var day = p.day {
+            if let t = p.time { day.hour = t.hour; day.minute = t.minute; b.hasTime = true } else { b.hasTime = false }
+            if let d = cal.date(from: day) { b.date = d }
+        } else if let t = p.time {
+            b.date = cal.date(bySettingHour: t.hour, minute: t.minute, second: 0, of: b.date) ?? b.date
+            b.hasTime = true
+        }
+    }
+
+    // MARK: GSC e-ticket link
+
+    /// Paste in the editor: fills the booking being edited from a GSC SelfPrint ticket link.
+    @MainActor
+    func fillFromGSCLink(_ url: URL) async throws -> [String] {
+        receipt = try await GSCTicket.receiptText(from: url)
+        return fillFromReceipt(source: "the GSC e-ticket")
+    }
+
+    /// Shortcuts: makes and saves a new booking from a GSC ticket link, leaving the one being edited alone.
+    /// A ticket already in My Tickets (same booking number and day) isn't added twice.
+    @MainActor
+    func importGSCTicket(from url: URL) async throws -> (Booking, isNew: Bool) {
+        let text = try await GSCTicket.receiptText(from: url)
+        var p = ReceiptParser.parse(text)
+        var seen = Set<String>()
+        p.seats = p.seats.filter { seen.insert($0.uppercased()).inserted }
+        guard p.title != nil || !p.seats.isEmpty else { throw GSCTicket.ImportError.noDetails }
+
+        var b = settings.newBooking()
+        Self.apply(p, to: &b)
+        if let no = p.bookingNo,
+           let old = savedBookings.first(where: { $0.bookingNo == no && Calendar.current.isDate($0.date, inSameDayAs: b.date) }) {
+            return (old, false)
+        }
+        b.isSaved = true
+        bookings.append(b)
+        save()
+
+        // Poster, age rating, runtime and genres from TMDB (best effort).
+        if hasTMDBKey, !b.title.isEmpty,
+           let results = try? await TMDB.search(b.title, key: tmdbKey),
+           let best = rankForShow(results, title: b.title, showDate: b.date).first,
+           let d = try? await TMDB.details(best.id, key: tmdbKey) {
+            update(b.id) { x in
+                x.tmdbID = d.id
+                x.title = d.title
+                x.runtime = d.runtime
+                x.certification = d.certification
+                x.genres = d.genres.prefix(2).map(\.name).joined(separator: ", ")
+                x.releaseYear = String((d.releaseDate ?? "").prefix(4))
+                x.posterPath = d.posterPath
+            }
+            if let path = d.posterPath, let image = try? await TMDB.downloadPoster(path) {
+                PosterStore.save(image, id: d.id)
+            }
+            save()
+        }
+        let saved = bookings.first { $0.id == b.id } ?? b
+        let s = settings
+        Task { await Reminders.schedule(saved, settings: s) }
+        return (saved, true)
+    }
+
     func fillFromReceipt(source: String = "the receipt") -> [String] {
         let text = receipt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
@@ -268,22 +345,7 @@ final class AppModel {
 
         var b = booking   // keeps style, language, heading and strip text
         if (p.title ?? "") != b.title { b.clearMovie(); poster = nil; matches = [] }
-        b.title = p.title ?? ""
-        b.cinema = p.cinema ?? ""
-        b.place = p.place ?? ""
-        b.hall = p.hall ?? ""
-        b.seats = p.seats.joined(separator: ", ")
-        b.ticketType = p.ticketType ?? ""
-        b.screen = p.screen ?? ""
-        b.bookingNo = p.bookingNo ?? Booking.randomNumber()
-        let cal = Calendar.current
-        if var day = p.day {
-            if let t = p.time { day.hour = t.hour; day.minute = t.minute; b.hasTime = true } else { b.hasTime = false }
-            if let d = cal.date(from: day) { b.date = d }
-        } else if let t = p.time {
-            b.date = cal.date(bySettingHour: t.hour, minute: t.minute, second: 0, of: b.date) ?? b.date
-            b.hasTime = true
-        }
+        Self.apply(p, to: &b)
         booking = b
 
         var missing: [String] = []
@@ -343,8 +405,8 @@ final class AppModel {
 
     /// Best first: same title as the receipt, released close to the show date (the one in cinemas),
     /// then TMDB's own order (popularity).
-    private func rankForShow(_ list: [TMDB.Movie], title: String) -> [TMDB.Movie] {
-        let showYear = Calendar.current.component(.year, from: booking.date)
+    private func rankForShow(_ list: [TMDB.Movie], title: String, showDate: Date? = nil) -> [TMDB.Movie] {
+        let showYear = Calendar.current.component(.year, from: showDate ?? booking.date)
         func norm(_ s: String) -> String {
             s.lowercased().components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
         }

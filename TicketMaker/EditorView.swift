@@ -229,7 +229,7 @@ struct EditorView: View {
             if reading || model.receiptNeedsFill {
                 Button {
                     focus = nil
-                    afterFill(model.fillFromReceipt())
+                    fillTyped()
                     withAnimation(receiptAnimation) { showReceiptText = false }
                 } label: {
                     HStack {
@@ -563,6 +563,11 @@ struct EditorView: View {
 
     private func pasteReceipt() {
         let board = UIPasteboard.general
+        // A copied GSC "print your ticket" link: open the ticket page and read it.
+        if let link = board.url.flatMap({ GSCTicket.isGSC($0) ? $0 : nil }) ?? board.string.flatMap(GSCTicket.link(in:)) {
+            Task { await importLink(link) }
+            return
+        }
         if let text = board.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             model.receipt = text
             afterFill(model.fillFromReceipt(source: "the pasted receipt"))
@@ -571,6 +576,27 @@ struct EditorView: View {
         } else {
             model.found = "Nothing to paste. Copy the receipt text or screenshot first."
         }
+    }
+
+    /// "Fill tickets" on the receipt text: a GSC link in it is opened, anything else is read as a receipt.
+    private func fillTyped() {
+        if let link = GSCTicket.link(in: model.receipt) {
+            Task { await importLink(link) }
+        } else {
+            afterFill(model.fillFromReceipt())
+        }
+    }
+
+    @MainActor
+    private func importLink(_ url: URL) async {
+        reading = true
+        model.found = "Opening the GSC e-ticket…"
+        do {
+            afterFill(try await model.fillFromGSCLink(url))
+        } catch {
+            model.found = error.localizedDescription
+        }
+        reading = false
     }
 
     @MainActor
