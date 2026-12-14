@@ -200,7 +200,48 @@ struct EditorView: View {
 
     // MARK: Receipt
 
+    /// Made by the Shortcuts automation: show what was read instead of Paste / Screenshot / Scan.
+    @ViewBuilder
     private var receiptSection: some View {
+        if model.booking.importedFrom.isEmpty { receiptInputSection } else { importedSection }
+    }
+
+    private var importedSection: some View {
+        let b = model.booking
+        return Section {
+            ForEach(importedRows(b), id: \.0) { row in
+                LabeledContent(row.0) {
+                    Text(row.1).multilineTextAlignment(.trailing)
+                }
+            }
+            if let url = URL(string: b.sourceLink), GSCTicket.isGSC(url) {
+                Link(destination: url) {
+                    Label("Open GSC e-ticket", systemImage: "safari")
+                }
+            }
+        } header: {
+            Text("1 · From your \(b.importedFrom)")
+        } footer: {
+            Text("Added automatically from the GSC email. To change anything, edit the sections below.")
+        }
+    }
+
+    private func importedRows(_ b: Booking) -> [(String, String)] {
+        let codes = b.seatList.map(\.code).filter { !$0.isEmpty }
+        let rows: [(String, String)] = [
+            ("Movie", [b.title, b.screen.isEmpty ? "" : "(\(b.screen))"].filter { !$0.isEmpty }.joined(separator: " ")),
+            ("Cinema", [b.place, b.cinema].filter { !$0.isEmpty }.joined(separator: " – ")),
+            ("Hall", b.hall),
+            ("Date", b.formatted("EEE d MMM yyyy")),
+            ("Time", b.hasTime ? b.formatted("h:mm a") : ""),
+            ("Seats", codes.joined(separator: ", ")),
+            ("Ticket type", b.ticketType),
+            ("Confirmation ID", b.bookingNo)
+        ]
+        return rows.filter { !$0.1.isEmpty }
+    }
+
+    private var receiptInputSection: some View {
         @Bindable var model = model
         return Section {
             HStack(spacing: 10) {

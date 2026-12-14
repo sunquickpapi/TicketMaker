@@ -198,6 +198,10 @@ struct Booking: Codable, Equatable, Identifiable {
     /// Imported in the background (Shortcuts), so "Who's coming?" hasn't been asked yet.
     var needsGuests = false
 
+    /// Where the details came from when the booking was made automatically ("" = typed, pasted or scanned).
+    var importedFrom = ""
+    var sourceLink = ""          // e.g. the GSC SelfPrint ticket page
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
     var duration: TimeInterval { TimeInterval(((runtime ?? 135) + 15) * 60) }
 
@@ -399,7 +403,8 @@ extension Booking {
         releaseYear = v(.releaseYear, releaseYear); usePoster = v(.usePoster, usePoster)
         rating = v(.rating, rating); diaryNote = v(.diaryNote, diaryNote)
         isSaved = v(.isSaved, true)
-        needsGuests = v(.needsGuests, false)   // bookings from before the Save button were already in My Tickets
+        needsGuests = v(.needsGuests, false)
+        importedFrom = v(.importedFrom, ""); sourceLink = v(.sourceLink, "")   // bookings from before the Save button were already in My Tickets
     }
 }
 

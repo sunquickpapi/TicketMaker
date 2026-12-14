@@ -300,6 +300,8 @@ final class AppModel {
         }
         b.isSaved = true
         b.needsGuests = !p.seats.isEmpty   // ask "Who's coming?" the first time it's opened
+        b.importedFrom = "GSC e-ticket"
+        b.sourceLink = url.absoluteString
         bookings.append(b)
         save()
 
