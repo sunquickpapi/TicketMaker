@@ -299,6 +299,7 @@ final class AppModel {
             return (old, false)
         }
         b.isSaved = true
+        b.needsGuests = !p.seats.isEmpty   // ask "Who's coming?" the first time it's opened
         bookings.append(b)
         save()
 

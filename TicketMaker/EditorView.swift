@@ -41,6 +41,7 @@ struct EditorView: View {
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { actionBar }
             .toolbar(.hidden, for: .tabBar)   // the editor gets the full screen
+            .onAppear(perform: askForNamesIfImported)
             // Not saved yet: Back asks first, so a scanned receipt is never lost by accident.
             .navigationBarBackButtonHidden(model.bookingNeedsSave)
             .confirmationDialog("Save this booking to My Tickets?", isPresented: $confirmLeave, titleVisibility: .visible) {
@@ -610,6 +611,17 @@ struct EditorView: View {
             model.found = "Couldn’t read text from that image. Try a clearer screenshot."
         }
         reading = false
+    }
+
+    /// A booking added by the Shortcuts automation hasn't had "Who's coming?" yet:
+    /// ask straight away when it's opened, then clear the "Add names" tag.
+    private func askForNamesIfImported() {
+        guard model.booking.needsGuests else { return }
+        model.update(model.currentID) { $0.needsGuests = false }
+        let seats = model.booking.seatList.filter { !$0.code.isEmpty }
+        guard !seats.isEmpty, seats.contains(where: { model.booking.guest(for: $0).isEmpty }) else { return }
+        // Wait for the push animation to finish, so the sheet slides up smoothly.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { askGuests = true }
     }
 
     /// After the guest pop-up closes, continue to the field that still needs filling.

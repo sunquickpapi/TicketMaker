@@ -102,28 +102,38 @@ enum GSCTicket {
 
 // MARK: - Shortcuts action
 
-/// "Import GSC Ticket": for a Shortcuts automation on the GSC email (Get URLs from Input → this),
-/// or a shared/copied link. Adds the movie night to My Tickets without opening the app.
+/// "Import GSC Ticket": for a Shortcuts automation on the GSC email, or a shared/copied link.
+/// Takes one or more emails (Mail can hand over several new emails at once) and imports every
+/// GSC ticket link it finds; the other emails are ignored. Doesn't open the app.
 struct ImportGSCTicketIntent: AppIntent {
     static var title: LocalizedStringResource = "Import GSC Ticket"
-    static var description = IntentDescription("Reads a GSC booking email or its “print your ticket” link and adds the movie night to My Tickets.")
+    static var description = IntentDescription("Reads GSC booking emails or their “print your ticket” links and adds the movie nights to My Tickets. Emails without a GSC ticket are skipped.")
     static var openAppWhenRun: Bool = false
 
-    @Parameter(title: "Email or link", description: "The GSC “Ticket Purchase Status” email’s link, or text containing it.")
-    var text: String
+    @Parameter(title: "Emails or links", description: "The email(s) from the automation, as HTML, or text containing a GSC ticket link.")
+    var texts: [String]
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Import GSC ticket from \(\.$text)")
+        Summary("Import GSC tickets from \(\.$texts)")
     }
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        guard let url = GSCTicket.link(in: text) else { throw GSCTicket.ImportError.noLink }
-        let (b, isNew) = try await AppModel.shared.importGSCTicket(from: url)
-        let when = b.formatted(b.hasTime ? "EEE d MMM, h:mm a" : "EEE d MMM")
-        return .result(dialog: isNew
-            ? "Added \(b.displayTitle) · \(when) to My Tickets."
-            : "\(b.displayTitle) · \(when) is already in My Tickets.")
+        // Every distinct GSC link across all the emails.
+        var links: [URL] = []
+        for t in texts {
+            if let url = GSCTicket.link(in: t), !links.contains(url) { links.append(url) }
+        }
+        guard !links.isEmpty else { throw GSCTicket.ImportError.noLink }
+
+        var lines: [String] = []
+        for url in links {
+            let (b, isNew) = try await AppModel.shared.importGSCTicket(from: url)
+            let when = b.formatted(b.hasTime ? "EEE d MMM, h:mm a" : "EEE d MMM")
+            lines.append(isNew ? "Added \(b.displayTitle) · \(when) to My Tickets." : "\(b.displayTitle) · \(when) is already in My Tickets.")
+        }
+        if lines.contains(where: { $0.hasPrefix("Added") }) { lines.append("Open Ticket Maker to add who’s coming.") }
+        return .result(dialog: IntentDialog(stringLiteral: lines.joined(separator: "\n")))
     }
 }
 

@@ -195,6 +195,9 @@ struct Booking: Codable, Equatable, Identifiable {
     /// Shown in My Tickets only after the user taps "Save to My Tickets" in the editor.
     var isSaved = false
 
+    /// Imported in the background (Shortcuts), so "Who's coming?" hasn't been asked yet.
+    var needsGuests = false
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
     var duration: TimeInterval { TimeInterval(((runtime ?? 135) + 15) * 60) }
 
@@ -395,7 +398,8 @@ extension Booking {
         certification = v(.certification, certification); genres = v(.genres, genres)
         releaseYear = v(.releaseYear, releaseYear); usePoster = v(.usePoster, usePoster)
         rating = v(.rating, rating); diaryNote = v(.diaryNote, diaryNote)
-        isSaved = v(.isSaved, true)   // bookings from before the Save button were already in My Tickets
+        isSaved = v(.isSaved, true)
+        needsGuests = v(.needsGuests, false)   // bookings from before the Save button were already in My Tickets
     }
 }
 

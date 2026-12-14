@@ -188,6 +188,14 @@ struct MyTicketsView: View {
                             .foregroundStyle(Mono.secondary)
                             .padding(.leading, 8)
                     }
+                    if group.contains(where: \.needsGuests) {
+                        Label("Add names", systemImage: "person.badge.plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Mono.text)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .overlay(Capsule().strokeBorder(Mono.strongLine, lineWidth: 1))
+                            .accessibilityLabel("Guest names needed")
+                    }
                 }
             }
             .padding(.vertical, 4)
