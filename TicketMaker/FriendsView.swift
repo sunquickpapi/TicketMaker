@@ -130,10 +130,10 @@ struct FriendsView: View {
             .navigationDestination(for: FriendRoute.self) { route in
                 FriendDetailView(id: route.id, path: $path)
             }
-            .navigationDestination(for: DiaryRoute.self) { route in
-                DiaryEntryView(id: route.id) {
-                    model.select(route.id)
-                    path.append(route.id)
+            .navigationDestination(for: NightRoute.self) { route in
+                MovieNightView(id: route.id) { id in
+                    model.select(id)
+                    path.append(id)
                 }
             }
             .navigationDestination(for: UUID.self) { _ in EditorView().modifier(StandardAppearance()) }
@@ -210,7 +210,7 @@ struct FriendDetailView: View {
                     if !upcoming.isEmpty {
                         Section {
                             ForEach(upcoming) { b in
-                                Button { model.select(b.id); path.append(b.id) } label: { filmRow(b, upcoming: true) }
+                                Button { path.append(NightRoute(id: b.id)) } label: { filmRow(b, upcoming: true) }
                                     .buttonStyle(.plain)
                                     .listRowBackground(Mono.card)
                             }
@@ -220,7 +220,7 @@ struct FriendDetailView: View {
                     if !f.watched.isEmpty {
                         Section {
                             ForEach(f.watched) { b in
-                                Button { path.append(DiaryRoute(id: b.id)) } label: { filmRow(b, upcoming: false) }
+                                Button { path.append(NightRoute(id: b.id)) } label: { filmRow(b, upcoming: false) }
                                     .buttonStyle(.plain)
                                     .listRowBackground(Mono.card)
                             }

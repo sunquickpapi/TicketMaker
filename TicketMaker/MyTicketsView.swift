@@ -7,7 +7,6 @@ struct MyTicketsView: View {
     @Binding var tab: AppTab
     @State private var path = NavigationPath()
     @State private var pendingDelete: Booking?
-    @State private var choosing: [Booking]?          // same show, several bookings: which to open
     @State private var deletingGroup: [Booking]?     // same show, several bookings: which to delete
     @State private var segment: TicketsSegment = .upcoming
     @State private var pickedSegment = false
@@ -30,28 +29,20 @@ struct MyTicketsView: View {
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("My Tickets")
             .navigationDestination(for: UUID.self) { _ in EditorView().modifier(StandardAppearance()) }
-            .navigationDestination(for: DiaryRoute.self) { route in
-                DiaryEntryView(id: route.id) {
-                    model.select(route.id)
-                    path.append(route.id)
+            .navigationDestination(for: NightRoute.self) { route in
+                MovieNightView(id: route.id) { id in
+                    model.select(id)
+                    path.append(id)
                 }
             }
             .sheet(isPresented: $showRecap) {
-                RecapView(stats: DiaryStats(watched: model.watched, me: model.settings.hostName), owner: model.settings.hostName)
+                RecapView(stats: DiaryStats(watched: model.watchedNights, me: model.settings.hostName), owner: model.settings.hostName)
             }
             .task {
                 // Open on the Diary when there is nothing coming up but films to look back on.
                 guard !pickedSegment else { return }
                 pickedSegment = true
                 if model.upcoming.isEmpty && !model.watched.isEmpty { segment = .diary }
-            }
-            .confirmationDialog("Open which booking?", isPresented: Binding(get: { choosing != nil }, set: { if !$0 { choosing = nil } }),
-                                titleVisibility: .visible, presenting: choosing) { group in
-                ForEach(group) { b in
-                    Button(seatsLabel([b])) { model.select(b.id); path.append(b.id) }
-                }
-            } message: { _ in
-                Text("These bookings are for the same show.")
             }
             .confirmationDialog("Delete which booking?", isPresented: Binding(get: { deletingGroup != nil }, set: { if !$0 { deletingGroup = nil } }),
                                 titleVisibility: .visible, presenting: deletingGroup) { group in
@@ -100,7 +91,7 @@ struct MyTicketsView: View {
     private var diaryList: some View {
         List {
             Section {
-                DiaryStatsCard(stats: DiaryStats(watched: model.watched, me: model.settings.hostName)) { showRecap = true }
+                DiaryStatsCard(stats: DiaryStats(watched: model.watchedNights, me: model.settings.hostName)) { showRecap = true }
                     .listRowInsets(EdgeInsets())
                     .listRowBackground(Color.clear)
             }
@@ -112,7 +103,7 @@ struct MyTicketsView: View {
                         .listRowBackground(Mono.card)
                 }
             } else {
-                ForEach(DiaryMonth.group(model.watched)) { month in
+                ForEach(DiaryMonth.group(model.watchedNights)) { month in
                     Section {
                         ForEach(month.films) { diaryRow($0) }
                     } header: { header(month.title) }
@@ -123,22 +114,23 @@ struct MyTicketsView: View {
         .scrollContentBackground(.hidden)
     }
 
+    /// `b` is the whole show merged into one booking (its id is the show's first booking).
     private func diaryRow(_ b: Booking) -> some View {
         Button {
-            path.append(DiaryRoute(id: b.id))
+            path.append(NightRoute(id: b.id))
         } label: {
             DiaryRow(booking: b, me: model.settings.hostName)
         }
         .buttonStyle(.plain)
         .listRowBackground(Mono.card)
         .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { askDelete(model.show(containing: b.id)) } label: { Label("Delete", systemImage: "trash") }
                 .tint(.red)
         }
         .contextMenu {
-            Button { path.append(DiaryRoute(id: b.id)) } label: { Label("Open entry", systemImage: "book") }
+            Button { path.append(NightRoute(id: b.id)) } label: { Label("Open entry", systemImage: "book") }
             Button { model.select(b.id); path.append(b.id) } label: { Label("Open tickets", systemImage: "ticket") }
-            Button(role: .destructive) { pendingDelete = b } label: { Label("Delete", systemImage: "trash") }
+            Button(role: .destructive) { askDelete(model.show(containing: b.id)) } label: { Label("Delete", systemImage: "trash") }
         }
         .accessibilityElement(children: .combine)
         .accessibilityHint("Opens this diary entry")
@@ -212,27 +204,24 @@ struct MyTicketsView: View {
             }
         }
         .contextMenu {
+            Button { open(group) } label: { Label("Movie night", systemImage: "popcorn") }
             if group.count == 1 {
-                Button { open(group) } label: { Label("Open", systemImage: "ticket") }
+                Button { model.select(b.id); path.append(b.id) } label: { Label("Edit tickets", systemImage: "ticket") }
                 Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
             } else {
                 ForEach(group) { one in
-                    Button { model.select(one.id); path.append(one.id) } label: { Label("Open \(seatsLabel([one]))", systemImage: "ticket") }
+                    Button { model.select(one.id); path.append(one.id) } label: { Label("Edit \(seatsLabel([one]))", systemImage: "ticket") }
                 }
             }
             Button(role: .destructive) { askDelete(group) } label: { Label("Delete", systemImage: "trash") }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityHint(group.count == 1 ? "Opens this booking" : "Choose which booking to open")
+        .accessibilityHint("Opens this movie night")
     }
 
+    /// Every show opens its Movie night page; several bookings for it share the page.
     private func open(_ group: [Booking]) {
-        if group.count == 1 {
-            model.select(group[0].id)
-            path.append(group[0].id)
-        } else {
-            choosing = group
-        }
+        path.append(NightRoute(id: group[0].id))
     }
 
     private func askDelete(_ group: [Booking]) {

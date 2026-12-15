@@ -89,7 +89,23 @@ struct ShareSet: Identifiable {
 struct ActivityView: UIViewControllerRepresentable {
     let items: [Any]
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        UIActivityViewController(activityItems: Self.pngFiles(items), applicationActivities: nil)
+    }
+
+    /// Images go out as .png files, not UIImage: iOS turns a UIImage into a JPEG when sharing,
+    /// which fills the ticket's transparent corners with white.
+    static func pngFiles(_ items: [Any]) -> [Any] {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Share-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let imageCount = items.filter { $0 is UIImage }.count
+        var n = 0
+        return items.map { item in
+            guard let image = item as? UIImage, let data = image.pngData() else { return item }
+            n += 1
+            let url = folder.appendingPathComponent(imageCount == 1 ? "Ticket.png" : "Ticket \(n).png")
+            return (try? data.write(to: url)) != nil ? url : image
+        }
     }
     func updateUIViewController(_ vc: UIActivityViewController, context: Context) {}
 }
@@ -110,7 +126,14 @@ enum PhotoSaver {
         guard status == .authorized || status == .limited else { return .denied }
         do {
             try await PHPhotoLibrary.shared().performChanges {
-                for image in images { PHAssetChangeRequest.creationRequestForAsset(from: image) }
+                // Saved as PNG data so the transparent corners stay transparent in Photos.
+                for image in images {
+                    if let png = image.pngData() {
+                        PHAssetCreationRequest.forAsset().addResource(with: .photo, data: png, options: nil)
+                    } else {
+                        PHAssetChangeRequest.creationRequestForAsset(from: image)
+                    }
+                }
             }
             return .saved(images.count)
         } catch {
