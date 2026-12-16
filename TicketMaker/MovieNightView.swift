@@ -218,6 +218,10 @@ struct MovieNightView: View {
             .accessibilityElement(children: .combine)
         }
 
+        if !CinemaPlaces.query(for: m).isEmpty {
+            section("Getting there") { CinemaMapCard(booking: m) }
+        }
+
         section(tickets.count == 1 ? "Your ticket" : "Who's coming · \(tickets.count) tickets") {
             VStack(spacing: 0) {
                 ForEach(Array(tickets.enumerated()), id: \.element.id) { i, t in
