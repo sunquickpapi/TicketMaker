@@ -10,6 +10,7 @@ import SwiftUI
 enum TicketsSegment: String, CaseIterable {
     case upcoming = "Upcoming"
     case diary = "Diary"
+    case wall = "Wall"
 }
 
 extension Booking {

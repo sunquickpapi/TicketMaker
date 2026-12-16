@@ -22,7 +22,11 @@ struct MyTicketsView: View {
                         SegmentSwitch(selection: $segment, upcomingCount: model.upcomingSessions.count)
                             .padding(.horizontal, 20)
                             .padding(.bottom, 4)
-                        if segment == .upcoming { upcomingList } else { diaryList }
+                        switch segment {
+                        case .upcoming: upcomingList
+                        case .diary: diaryList
+                        case .wall: TicketWallView { path.append(NightRoute(id: $0)) }
+                        }
                     }
                 }
             }
