@@ -33,6 +33,14 @@ nonisolated enum NightPhotos {
         return name
     }
 
+    static func data(_ name: String) -> Data? {
+        try? Data(contentsOf: folder.appendingPathComponent(name))
+    }
+
+    static func write(_ data: Data, name: String) {
+        try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
+    }
+
     static func load(_ name: String) -> UIImage? {
         UIImage(contentsOfFile: folder.appendingPathComponent(name).path)
     }

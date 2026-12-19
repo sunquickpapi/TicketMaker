@@ -4,6 +4,7 @@ import UserNotifications
 /// App-wide defaults, used when a new booking starts.
 struct AppSettings: Codable, Equatable {
     var hostName = ""
+    var myEmoji = ""                 // shown instead of your initials in Settings
     var defaultStyle: TicketStyle = .classic
     var defaultLang: TicketLang = .en
     var defaultTheme: TicketTheme = .maroon
@@ -60,6 +61,7 @@ extension AppSettings {
         remindRelease = v(.remindRelease, remindRelease)
         remindRate = v(.remindRate, remindRate)
         remindAnniversary = v(.remindAnniversary, remindAnniversary)
+        myEmoji = v(.myEmoji, myEmoji)
     }
 }
 

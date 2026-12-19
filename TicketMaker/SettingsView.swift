@@ -1,173 +1,158 @@
 import UIKit
 import SwiftUI
 
-/// Settings: new-ticket defaults, reminders, TMDB key, credits.
+/// Settings: a short main page — "You", then one row per area, each opening its own page.
 struct SettingsView: View {
     /// True on the Settings tab; false when opened from the editor (keeps the Back button).
     var isRoot = true
     @Environment(AppModel.self) private var model
-    @Environment(\.openURL) private var openURL
-    @State private var notificationsDenied = false
-    @State private var draft = ""
-    @State private var reveal = false
-    @State private var checking = false
-    @State private var result: (ok: Bool, text: String)?
 
     var body: some View {
-        @Bindable var model = model
-        Form {
-            Section {
-                LabeledContent("Your name") {
-                    TextField("Host name", text: $model.settings.hostName)
-                        .multilineTextAlignment(.trailing)
-                }
-                Picker("Style", selection: $model.settings.defaultStyle) {
-                    ForEach(TicketStyle.allCases) { Text($0.name).tag($0) }
-                }
-                Picker("Colour", selection: $model.settings.defaultTheme) {
-                    ForEach(TicketTheme.allCases) { Text($0.label).tag($0) }
-                }
-                Picker("Language", selection: $model.settings.defaultLang) {
-                    ForEach(TicketLang.allCases) { Text($0.label).tag($0) }
-                }
-            } header: {
-                Text("New tickets")
-            } footer: {
-                Text("Used whenever you start a new ticket. Your name is filled in as the host, so tickets say “Invited by” you. You can change the host for each booking in the “Who’s coming?” pop-up.")
-            }
+        List {
+            Section { YouCard() }
+                .listRowBackground(Mono.card)
 
             Section {
-                Toggle("Remind me before the show", isOn: Binding(
-                    get: { model.settings.remindersOn },
-                    set: { on in Task { await setReminders(on) } }
-                ))
-                .tint(.green)
-                if model.settings.remindersOn {
-                    Toggle("The day before", isOn: $model.settings.remindDayBefore).tint(.green)
-                    Toggle("1 hour before", isOn: $model.settings.remindHourBefore).tint(.green)
-                    Toggle("Release day (Watchlist)", isOn: $model.settings.remindRelease).tint(.green)
-                    Toggle("After the film: “How was it?”", isOn: $model.settings.remindRate).tint(.green)
-                    Toggle("Movie-night anniversaries", isOn: $model.settings.remindAnniversary).tint(.green)
+                NavigationLink { TicketDefaultsPage() } label: {
+                    SettingsRow(icon: "ticket", title: "Ticket defaults", value: defaultsSummary)
                 }
-                if notificationsDenied {
-                    Button("Notifications are off for Ticket Maker — open iPhone Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
-                    }
-                    .font(.footnote)
+                NavigationLink { RemindersPage() } label: {
+                    SettingsRow(icon: "bell", title: "Reminders", value: remindersSummary)
                 }
-            } header: {
-                Text("Reminders")
-            } footer: {
-                Text("Reminders are scheduled on this iPhone for every upcoming ticket, 30 minutes after each film to rate it, and at 9 am on release day for Coming Soon films on your Watchlist. No account or internet needed.")
+                NavigationLink { TMDBPage() } label: {
+                    SettingsRow(icon: "film", title: "Movie info (TMDB)",
+                                value: model.hasTMDBKey ? "Connected" : "Set up",
+                                valueIcon: model.hasTMDBKey ? "checkmark.circle.fill" : nil)
+                }
             }
+            .listRowBackground(Mono.card)
 
             Section {
-                Group {
-                    if reveal {
-                        TextField("API Key or Read Access Token", text: $draft, axis: .vertical)
-                    } else {
-                        SecureField("API Key or Read Access Token", text: $draft)
-                    }
+                NavigationLink { SavedCinemasPage() } label: {
+                    SettingsRow(icon: "mappin.and.ellipse", title: "Saved cinemas",
+                                value: CinemaPlaces.count == 0 ? "None" : "\(CinemaPlaces.count)")
                 }
-                .font(.callout.monospaced())
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-
-                Toggle("Show key", isOn: $reveal)
-
-                Button {
-                    Task { await saveAndTest() }
-                } label: {
-                    HStack {
-                        Text(model.hasTMDBKey && draft == model.tmdbKey ? "Test key" : "Save and test key")
-                        if checking { Spacer(); ProgressView() }
-                    }
+                NavigationLink { BackupPage() } label: {
+                    SettingsRow(icon: "externaldrive", title: "Back up & restore", value: "")
                 }
-                .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty || checking)
-
-                if let result {
-                    Label(result.text, systemImage: result.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(result.ok ? Color.green : Color.orange)
-                        .font(.footnote)
-                }
-
-                if model.hasTMDBKey {
-                    Button("Remove key", role: .destructive) {
-                        model.saveKey("")
-                        draft = ""
-                        result = nil
-                    }
-                }
-            } header: {
-                Text("Movie info (TMDB)")
-            } footer: {
-                Text("Used to find the poster, age rating, genre and running time for your movie. Get a free key at themoviedb.org → Settings → API. The key is stored only in this iPhone’s Keychain.")
             }
+            .listRowBackground(Mono.card)
 
             Section {
-                Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
-                    Label("Get a free TMDB key", systemImage: "key")
+                NavigationLink { AboutPage() } label: {
+                    SettingsRow(icon: "info.circle", title: "About", value: "v\(AboutPage.version)")
                 }
             }
-
-            Section("Credits") {
-                VStack(alignment: .leading, spacing: 10) {
-                    if UIImage(named: "TMDBLogo") != nil {
-                        Image("TMDBLogo")
-                            .resizable()
-                            .scaledToFit()
-                            .frame(height: 22)
-                            .accessibilityLabel("TMDB")
-                    }
-                    Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
-                        .font(.footnote)
-                    Link("themoviedb.org", destination: URL(string: "https://www.themoviedb.org")!)
-                        .font(.footnote)
-                }
-                .padding(.vertical, 4)
-
-                Text("Fonts: Rye, VT323 and Great Vibes, from Google Fonts, under the SIL Open Font License.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                Text("Receipt text is read on this iPhone with Apple Vision. Only the movie title is sent to TMDB when you look a movie up.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section {
-                LabeledContent("Version", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0")
-            }
+            .listRowBackground(Mono.card)
         }
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .modifier(MonoPage(title: "Settings", isRoot: isRoot))
-        .onAppear { draft = model.tmdbKey }
         .onChange(of: model.settings) { _, _ in model.saveSettings() }
     }
 
-    @MainActor
-    private func setReminders(_ on: Bool) async {
-        if on {
-            let allowed = await Reminders.requestPermission()
-            notificationsDenied = !allowed
-            model.settings.remindersOn = allowed
-        } else {
-            model.settings.remindersOn = false
-            for b in model.savedBookings { Reminders.cancel(b) }
+    private var defaultsSummary: String {
+        let s = model.settings
+        return "\(s.defaultStyle.name) · \(s.defaultTheme.label)"
+    }
+
+    private var remindersSummary: String {
+        let s = model.settings
+        guard s.remindersOn else { return "Off" }
+        let on = [s.remindDayBefore, s.remindHourBefore, s.remindRate, s.remindRelease, s.remindAnniversary].filter { $0 }.count
+        return on == 5 ? "All on" : "\(on) of 5"
+    }
+}
+
+// MARK: - Pieces shared by the Settings pages
+
+/// One row: a small icon tile, a title and its current value on the right.
+struct SettingsRow: View {
+    let icon: String
+    let title: String
+    var value: String = ""
+    var valueIcon: String? = nil
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Mono.inverseText)
+                .frame(width: 30, height: 30)
+                .background(Mono.inverse, in: RoundedRectangle(cornerRadius: 8))
+            Text(title)
+                .foregroundStyle(Mono.text)
+            Spacer(minLength: 8)
+            if let valueIcon {
+                Image(systemName: valueIcon)
+                    .font(.footnote)
+                    .foregroundStyle(.green)
+            }
+            if !value.isEmpty {
+                Text(value)
+                    .foregroundStyle(Mono.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// The user at the top of Settings: avatar (emoji or initials) and the name used as host.
+struct YouCard: View {
+    @Environment(AppModel.self) private var model
+    @State private var editingEmoji = false
+    @State private var emoji = ""
+
+    var body: some View {
+        @Bindable var model = model
+        HStack(spacing: 14) {
+            Button { emoji = model.settings.myEmoji; editingEmoji = true } label: { avatar }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Change your emoji")
+            VStack(alignment: .leading, spacing: 2) {
+                TextField("Your name", text: $model.settings.hostName)
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Mono.text)
+                    .textContentType(.givenName)
+                    .submitLabel(.done)
+                Text("Host on new tickets · shown as “You”")
+                    .font(.caption)
+                    .foregroundStyle(Mono.secondary)
+            }
+        }
+        .padding(.vertical, 6)
+        .alert("Your emoji", isPresented: $editingEmoji) {
+            TextField("e.g. 🍿", text: $emoji)
+            Button("Save") { model.settings.myEmoji = String(emoji.trimmingCharacters(in: .whitespaces).suffix(1)) }
+            if !model.settings.myEmoji.isEmpty {
+                Button("Use initials", role: .destructive) { model.settings.myEmoji = "" }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Shown instead of your initials.")
         }
     }
 
-    @MainActor
-    private func saveAndTest() async {
-        checking = true
-        defer { checking = false }
-        let key = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            try await TMDB.check(key: key)
-            model.saveKey(key)
-            result = (true, "Key works. Movies will be matched automatically after you fill a receipt.")
-        } catch {
-            result = (false, error.localizedDescription)
+    private var avatar: some View {
+        let e = model.settings.myEmoji
+        return Group {
+            if e.isEmpty {
+                Monogram(initials: initials, size: 56)
+            } else {
+                Text(e).font(.system(size: 30))
+                    .frame(width: 56, height: 56)
+                    .background(Mono.background, in: Circle())
+                    .overlay(Circle().strokeBorder(Mono.hairline, lineWidth: 1))
+            }
         }
+    }
+
+    private var initials: String {
+        let parts = model.settings.hostName.split(separator: " ").prefix(2)
+        let s = parts.compactMap(\.first).map(String.init).joined().uppercased()
+        return s.isEmpty ? "?" : s
     }
 }

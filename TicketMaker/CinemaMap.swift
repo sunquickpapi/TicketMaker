@@ -16,6 +16,12 @@ struct CinemaPlace: Codable, Equatable {
     var coordinate: CLLocationCoordinate2D { .init(latitude: latitude, longitude: longitude) }
 }
 
+struct SavedCinema: Identifiable {
+    let key: String
+    let place: CinemaPlace
+    var id: String { key }
+}
+
 @MainActor
 enum CinemaPlaces {
     private static var cache: [String: CinemaPlace] = load()
@@ -65,6 +71,16 @@ enum CinemaPlaces {
         }
         return found
     }
+
+    // For Settings → Saved cinemas and Back up & restore.
+    static var count: Int { cache.count }
+    static var all: [String: CinemaPlace] { cache }
+    static var saved: [SavedCinema] {
+        cache.map { SavedCinema(key: $0.key, place: $0.value) }
+            .sorted { $0.place.name.localizedCaseInsensitiveCompare($1.place.name) == .orderedAscending }
+    }
+    static func forget(key: String) { cache[key] = nil; save() }
+    static func replaceAll(_ places: [String: CinemaPlace]) { cache = places; save() }
 
     /// Forget a wrong result so the next look-up searches again.
     static func forget(for b: Booking) {
