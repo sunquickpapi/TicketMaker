@@ -12,6 +12,7 @@ struct AppSettings: Codable, Equatable {
     var remindersOn = false          // turned on once the user allows notifications
     var remindRelease = true         // Watchlist: remind on a Coming Soon film's release day
     var remindRate = true            // "How was it?" 30 minutes after the film ends
+    var remindAnniversary = true     // a year after your first movie night with a friend
 
     private static let key = "settings.v1"
 
@@ -58,6 +59,7 @@ extension AppSettings {
         remindersOn = v(.remindersOn, remindersOn)
         remindRelease = v(.remindRelease, remindRelease)
         remindRate = v(.remindRate, remindRate)
+        remindAnniversary = v(.remindAnniversary, remindAnniversary)
     }
 }
 

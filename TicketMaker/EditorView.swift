@@ -840,6 +840,11 @@ struct GuestNamesSheet: View {
         } else {
             hostOnly = b.host
         }
+        // Planned from a friend's page: put them in the first free guest seat.
+        for name in b.invitees where !names.values.contains(where: { $0.lowercased() == name.lowercased() }) {
+            let free = seats.map(\.code).filter { (names[$0] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
+            if let seat = free.first(where: { !shared || $0 != hostSeat }) { names[seat] = name }
+        }
         focused = seats.first { (names[$0.code] ?? "").isEmpty }?.code ?? (shared ? nil : "host")
     }
 
@@ -849,6 +854,7 @@ struct GuestNamesSheet: View {
             let n = (names[seat.code] ?? "").trimmingCharacters(in: .whitespaces)
             b.guests[seat.code] = n.isEmpty ? nil : n
         }
+        b.invitees = []
         if shared {
             b.hostSeat = hostSeat
             b.host = b.guests[hostSeat] ?? ""

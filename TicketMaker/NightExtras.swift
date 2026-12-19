@@ -246,6 +246,8 @@ nonisolated final class NotificationRouter: NSObject, UNUserNotificationCenterDe
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         if let text = response.notification.request.content.userInfo["night"] as? String, let id = UUID(uuidString: text) {
             Task { @MainActor in AppModel.shared.openNight = id }
+        } else if let friend = response.notification.request.content.userInfo["friend"] as? String {
+            Task { @MainActor in AppModel.shared.openFriend = friend }
         }
         completionHandler()
     }

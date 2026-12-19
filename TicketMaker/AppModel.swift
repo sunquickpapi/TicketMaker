@@ -34,6 +34,10 @@ final class AppModel {
 
     /// Set when a "How was it?" reminder is tapped; My Tickets opens that Movie night page.
     var openNight: UUID?
+    /// Set when a movie-night anniversary reminder is tapped; Friends opens that friend.
+    var openFriend: String?
+    /// Photo, emoji and phone per friend (Friends → Edit).
+    var friendProfiles: [String: FriendProfile] = FriendProfileStore.load()
 
     /// Films the user wants to see (Discover → Watchlist).
     var watchlist: [WatchItem] = WatchlistStore.load()
@@ -110,6 +114,7 @@ final class AppModel {
         Task {
             for b in savedBookings { await Reminders.schedule(b, settings: settings) }
             for w in watchlist { await ReleaseReminders.schedule(w, settings: settings) }
+            await FriendReminders.schedule(friends, settings: settings)
         }
     }
 
@@ -229,6 +234,7 @@ final class AppModel {
             try? await Task.sleep(for: .seconds(1.5))   // wait until typing stops
             guard !Task.isCancelled else { return }
             await Reminders.schedule(b, settings: s)
+            await FriendReminders.schedule(self.friends, settings: s)
         }
     }
 

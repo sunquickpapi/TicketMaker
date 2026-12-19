@@ -47,6 +47,7 @@ struct SettingsView: View {
                     Toggle("1 hour before", isOn: $model.settings.remindHourBefore).tint(.green)
                     Toggle("Release day (Watchlist)", isOn: $model.settings.remindRelease).tint(.green)
                     Toggle("After the film: “How was it?”", isOn: $model.settings.remindRate).tint(.green)
+                    Toggle("Movie-night anniversaries", isOn: $model.settings.remindAnniversary).tint(.green)
                 }
                 if notificationsDenied {
                     Button("Notifications are off for Ticket Maker — open iPhone Settings") {

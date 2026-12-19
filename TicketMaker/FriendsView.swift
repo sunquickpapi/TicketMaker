@@ -127,6 +127,14 @@ struct FriendsView: View {
             }
             .background(Mono.background.ignoresSafeArea())
             .navigationTitle("Friends")
+            .onChange(of: model.openFriend, initial: true) { _, id in
+                // A tapped anniversary reminder opens that friend's page.
+                guard let id else { return }
+                tab = .friends
+                path = NavigationPath()
+                path.append(FriendRoute(id: id))
+                model.openFriend = nil
+            }
             .navigationDestination(for: FriendRoute.self) { route in
                 FriendDetailView(id: route.id, path: $path)
             }
@@ -143,7 +151,7 @@ struct FriendsView: View {
 
     private func row(_ f: Friend) -> some View {
         HStack(spacing: 14) {
-            Monogram(initials: f.initials)
+            FriendAvatar(friend: f)
             VStack(alignment: .leading, spacing: 3) {
                 Text(f.name)
                     .font(.headline)
@@ -183,40 +191,21 @@ struct FriendsView: View {
 
 struct FriendDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     let id: String
     @Binding var path: NavigationPath
+    @State private var editing = false
+    @State private var planning = false
 
     var body: some View {
         Group {
             if let f = model.friend(id) {
                 List {
-                    Section {
-                        VStack(spacing: 8) {
-                            Monogram(initials: f.initials, size: 72)
-                            Text(f.name)
-                                .font(.title2.weight(.heavy))
-                                .foregroundStyle(Mono.text)
-                            Text(summary(f))
-                                .font(.subheadline)
-                                .foregroundStyle(Mono.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .listRowBackground(Color.clear)
-                    }
-
-                    let upcoming = f.nights.filter { !$0.isPast }.sorted { $0.date < $1.date }
-                    if !upcoming.isEmpty {
-                        Section {
-                            ForEach(upcoming) { b in
-                                Button { path.append(NightRoute(id: b.id)) } label: { filmRow(b, upcoming: true) }
-                                    .buttonStyle(.plain)
-                                    .listRowBackground(Mono.card)
-                            }
-                        } header: { header("Coming up") }
-                    }
-
+                    headerSection(f)
+                    togetherSection(f)
+                    photosSection(f)
+                    comingUpSection(f)
+                    watchlistSection(f)
                     if !f.watched.isEmpty {
                         Section {
                             ForEach(f.watched) { b in
@@ -229,6 +218,7 @@ struct FriendDetailView: View {
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
+                .sheet(isPresented: $editing) { FriendEditSheet(friend: f) }
             } else {
                 ContentUnavailableView("No movie nights with this name any more", systemImage: "person.slash")
             }
@@ -236,7 +226,248 @@ struct FriendDetailView: View {
         .background(Mono.background.ignoresSafeArea())
         .navigationTitle(model.friend(id)?.name ?? "Friend")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if model.friend(id) != nil {
+                ToolbarItem(placement: .topBarTrailing) { Button("Edit") { editing = true } }
+            }
+        }
     }
+
+    // MARK: Header: avatar, name, Plan, WhatsApp
+
+    private func headerSection(_ f: Friend) -> some View {
+        Section {
+            VStack(spacing: 8) {
+                Button { editing = true } label: { FriendAvatar(friend: f, size: 80) }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit photo and details for \(f.name)")
+                Text(f.name)
+                    .font(.title2.weight(.heavy))
+                    .foregroundStyle(Mono.text)
+                Text(summary(f))
+                    .font(.subheadline)
+                    .foregroundStyle(Mono.secondary)
+                    .multilineTextAlignment(.center)
+
+                VStack(spacing: 8) {
+                    Button { plan(f, movie: nil) } label: {
+                        HStack {
+                            if planning { ProgressView().tint(Mono.inverseText) }
+                            Label("Plan a movie night", systemImage: "plus")
+                        }
+                    }
+                    .buttonStyle(MonoButtonStyle())
+                    .disabled(planning)
+
+                    let phone = model.profile(f.id).phone
+                    if !phone.isEmpty {
+                        Button { whatsApp(f, phone: phone) } label: {
+                            Label("Invite on WhatsApp", systemImage: "message")
+                                .font(.body.weight(.bold))
+                                .foregroundStyle(Mono.text)
+                                .frame(maxWidth: .infinity, minHeight: 48)
+                                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Mono.strongLine, lineWidth: 1))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.top, 10)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+            .listRowBackground(Color.clear)
+        }
+    }
+
+    // MARK: Together
+
+    @ViewBuilder
+    private func togetherSection(_ f: Friend) -> some View {
+        let t = TogetherStats(f)
+        if t.nights > 0 {
+            Section {
+                VStack(alignment: .leading, spacing: 14) {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        tile("Movie nights", "\(t.nights)")
+                        if !t.timeText.isEmpty { tile("At the movies", t.timeText) }
+                        if !t.genre.isEmpty { tile("Favourite genre", t.genre) }
+                        if let avg = t.averageRating { tile("Your average", String(format: "★ %.1f", avg)) }
+                        if !t.cinema.isEmpty { tile("Usual cinema", t.cinema) }
+                    }
+                    if let first = t.first {
+                        Text("First movie night: **\(first.displayTitle)**, \(first.formatted("d MMM yyyy"))")
+                            .font(.footnote)
+                            .foregroundStyle(Mono.secondary)
+                    }
+                }
+                .padding(.vertical, 6)
+                .listRowBackground(Mono.card)
+            } header: { header("Together") }
+        }
+    }
+
+    private func tile(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(value)
+                .font(.headline)
+                .foregroundStyle(Mono.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(Mono.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(Mono.background, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Photos together
+
+    private struct Shot: Hashable { let night: UUID; let name: String }
+
+    @ViewBuilder
+    private func photosSection(_ f: Friend) -> some View {
+        let shots = f.nights.sorted { $0.date > $1.date }.flatMap { b in b.photos.map { Shot(night: b.id, name: $0) } }
+        if !shots.isEmpty {
+            Section {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(shots, id: \.name) { shot in
+                            Button { path.append(NightRoute(id: shot.night)) } label: {
+                                Color.clear
+                                    .frame(width: 96, height: 96)
+                                    .overlay {
+                                        if let img = NightPhotos.load(shot.name) {
+                                            Image(uiImage: img).resizable().scaledToFill()
+                                        } else { Mono.background }
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Photo from a movie night, opens that night")
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+                .listRowBackground(Mono.card)
+            } header: { header("Photos together") }
+        }
+    }
+
+    // MARK: Coming up (or an invitation to plan one)
+
+    @ViewBuilder
+    private func comingUpSection(_ f: Friend) -> some View {
+        let upcoming = f.nights.filter { !$0.isPast }.sorted { $0.date < $1.date }
+        Section {
+            if upcoming.isEmpty {
+                VStack(spacing: 10) {
+                    Image(systemName: "popcorn")
+                        .font(.title2)
+                        .foregroundStyle(Mono.tertiary)
+                    Text("Your next movie night with \(f.name) could go here.")
+                        .font(.subheadline)
+                        .foregroundStyle(Mono.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Plan it") { plan(f, movie: nil) }
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(Mono.text)
+                        .buttonStyle(.plain)
+                        .disabled(planning)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Mono.strongLine, style: StrokeStyle(lineWidth: 1, dash: [5, 4])))
+                .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
+            } else {
+                ForEach(upcoming) { b in
+                    Button { path.append(NightRoute(id: b.id)) } label: { filmRow(b, upcoming: true) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Mono.card)
+                }
+            }
+        } header: { header("Coming up") }
+    }
+
+    // MARK: Watchlist: pick something to see together
+
+    @ViewBuilder
+    private func watchlistSection(_ f: Friend) -> some View {
+        let planned = Set(model.savedBookings.compactMap(\.tmdbID))
+        let items = Array(model.watchlist.filter { !planned.contains($0.id) }.prefix(5))
+        if !items.isEmpty {
+            Section {
+                ForEach(items) { item in
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Mono.text)
+                                .lineLimit(1)
+                            Text(releaseText(item))
+                                .font(.caption)
+                                .foregroundStyle(Mono.secondary)
+                        }
+                        Spacer(minLength: 6)
+                        Button("Plan") { plan(f, movie: item.movie) }
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Mono.inverseText)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .background(Mono.inverse, in: Capsule())
+                            .buttonStyle(.plain)
+                            .disabled(planning)
+                            .accessibilityLabel("Plan \(item.title) with \(f.name)")
+                    }
+                    .listRowBackground(Mono.card)
+                }
+            } header: { header("On your Watchlist") }
+        }
+    }
+
+    private func releaseText(_ item: WatchItem) -> String {
+        if item.isOut { return "In cinemas" }
+        guard let d = item.releaseDate, let date = ISO8601DateFormatter.dateOnly.date(from: d) else { return "Coming soon" }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_GB")
+        f.dateFormat = "d MMM yyyy"
+        return "Out " + f.string(from: date)
+    }
+
+    // MARK: Actions
+
+    private func plan(_ f: Friend, movie: TMDB.Movie?) {
+        planning = true
+        Task {
+            await model.planNight(with: f.name, movie: movie)
+            try? await Task.sleep(for: .milliseconds(250))
+            path.append(model.currentID)
+            planning = false
+        }
+    }
+
+    /// Opens a WhatsApp chat with the next movie night's details typed in (or a friendly nudge).
+    private func whatsApp(_ f: Friend, phone: String) {
+        let text: String
+        if let next = f.next {
+            let seat = next.seatList.first { next.guest(for: $0).lowercased() == f.name.lowercased() }?.code ?? ""
+            text = ["🎬 Movie night! \(next.displayTitle)",
+                    next.formatted(next.hasTime ? "EEE d MMM · h:mm a" : "EEE d MMM"),
+                    [next.cinema, next.hall.isEmpty ? "" : "Hall \(next.hallNumber)", seat.isEmpty ? "" : "Seat \(seat)"]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")]
+                .filter { !$0.isEmpty }.joined(separator: "\n")
+        } else {
+            text = "Movie night soon? 🍿"
+        }
+        let number = FriendProfileStore.whatsAppNumber(phone)
+        let q = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+        if let url = URL(string: "https://wa.me/\(number)?text=\(q)") { openURL(url) }
+    }
+
+    // MARK: Pieces
 
     private func summary(_ f: Friend) -> String {
         var parts = [f.nightsText + " together"]
@@ -266,6 +497,13 @@ struct FriendDetailView: View {
                     .foregroundStyle(Mono.secondary)
                     .lineLimit(1)
                 if !upcoming, b.rating > 0 { StarRow(rating: b.rating, size: 11) }
+                let note = b.diaryNote.split(separator: "\n").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+                if !upcoming, !note.isEmpty {
+                    Text("“\(note)”")
+                        .font(.caption.italic())
+                        .foregroundStyle(Mono.secondary)
+                        .lineLimit(1)
+                }
             }
             Spacer(minLength: 6)
             if upcoming {
