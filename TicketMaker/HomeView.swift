@@ -354,6 +354,9 @@ struct StyleRow: View {
     let toggle: () -> Void
     let use: () -> Void
     @State private var showingFull = false
+    @State private var editingPalette = false
+    @State private var draft: Int?            // colour option centred in the slider
+    @State private var rowWidth: CGFloat = 330
 
     /// Tallest a preview may be in the list. Vertical styles (Film Festival) shrink to fit it.
     private static let maxPreviewHeight: CGFloat = 400
@@ -399,12 +402,61 @@ struct StyleRow: View {
 
             if isExpanded {
                 VStack(spacing: 14) {
-                    preview
-                    Button(action: use) {
-                        Text("Use \(style.name)")
+                    if editingPalette {
+                        paletteSlider
+                            .transition(.opacity.combined(with: .scale(scale: 0.97)))
+                        Text("Swipe to try each colour, or tap a ticket at the side. Save Palette makes it the colour for every new \(style.name) ticket.")
+                            .font(.footnote)
+                            .foregroundStyle(Mono.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .transition(.opacity)
+                    } else {
+                        preview
+                            .transition(.opacity)
                     }
-                    .buttonStyle(MonoButtonStyle())
+                    // While editing, Save Palette grows to the left over the Use button,
+                    // so a ticket can't be started before the colour is saved.
+                    HStack(spacing: editingPalette ? 0 : 10) {
+                        if !editingPalette {
+                            Button(action: use) {
+                                Text("Use \(style.name)").minimumScaleFactor(0.75)
+                            }
+                            .buttonStyle(MonoButtonStyle())
+                            .transition(.asymmetric(
+                                insertion: .opacity.animation(.easeOut(duration: 0.22).delay(0.2)),
+                                removal: .opacity.combined(with: .scale(scale: 0.92, anchor: .leading))
+                                    .animation(.easeOut(duration: 0.18))
+                            ))
+                        }
+
+                        Button {
+                            if editingPalette { savePalette() } else { startEditing() }
+                        } label: {
+                            Label(editingPalette ? "Save Palette" : "Edit Palette",
+                                  systemImage: editingPalette ? "checkmark" : "paintpalette")
+                                .font(.callout.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                                .foregroundStyle(editingPalette ? Mono.inverseText : Mono.text)
+                                .padding(.vertical, 15)
+                                .padding(.horizontal, 12)
+                                .frame(maxWidth: .infinity)
+                                .background(editingPalette ? Mono.inverse : Color.clear, in: Capsule())
+                                .overlay(Capsule().strokeBorder(editingPalette ? Color.clear : Mono.strongLine, lineWidth: 1))
+                                .contentShape(Capsule())
+                                .contentTransition(.interpolate)
+                        }
+                        .buttonStyle(.plain)
+                        .zIndex(1)   // grows over the fading Use button, never under it
+                        .accessibilityHint(editingPalette ? "Keeps the colour in the middle of the slider" : "Shows every colour for this style")
+                    }
                 }
+                .background(GeometryReader { g in
+                    Color.clear
+                        .onAppear { rowWidth = g.size.width }
+                        .onChange(of: g.size.width) { _, w in rowWidth = w }
+                })
                 .padding(.horizontal, 14)
                 .padding(.bottom, 14)
                 .transition(.asymmetric(
@@ -416,11 +468,124 @@ struct StyleRow: View {
         .background(isExpanded ? Mono.cardRaised : Mono.card, in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(isExpanded ? Mono.strongLine : Mono.hairline, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18))
+        .onChange(of: isExpanded) { _, open in if !open { editingPalette = false } }   // closing the card drops unsaved changes
+        .sensoryFeedback(.selection, trigger: draft) { old, new in
+            editingPalette && old != nil && new != nil && old != new
+        }
         .fullScreenCover(isPresented: $showingFull) {
             FullTicketPreview(style: style, booking: previewBooking, poster: poster) {
                 showingFull = false
                 use()
             }
+        }
+    }
+
+    // MARK: Palette editing
+
+    /// Every colour this style offers: the four themes for Classic, else the style's palettes.
+    private struct ColourOption: Identifiable {
+        let id: Int
+        let name: String
+        let booking: Booking
+    }
+
+    private var options: [ColourOption] {
+        var base = booking
+        base.style = style
+        if style.usesTheme {
+            return TicketTheme.allCases.enumerated().map { i, theme in
+                var b = base; b.theme = theme
+                return ColourOption(id: i, name: theme.label, booking: b)
+            }
+        }
+        return style.palettes.map { p in
+            var b = base; b.palette = p.id
+            return ColourOption(id: p.id, name: p.name, booking: b)
+        }
+    }
+
+    /// The saved colour for this style, as an option id.
+    private var savedOption: Int {
+        style.usesTheme ? (TicketTheme.allCases.firstIndex(of: model.settings.defaultTheme) ?? 0)
+                        : model.settings.defaultPalette(for: style)
+    }
+
+    /// One calm, no-bounce spring for everything that changes together.
+    private static let editMotion = Animation.smooth(duration: 0.42)
+
+    private func startEditing() {
+        draft = savedOption          // set before the slider exists, so it opens on the saved colour
+        withAnimation(Self.editMotion) { editingPalette = true }
+    }
+
+    private func savePalette() {
+        let chosen = draft ?? savedOption
+        if style.usesTheme {
+            let all = TicketTheme.allCases
+            model.settings.defaultTheme = all[min(max(chosen, 0), all.count - 1)]
+        } else {
+            model.settings.stylePalettes[style.rawValue] = chosen
+        }
+        model.saveSettings()
+        withAnimation(Self.editMotion) { editingPalette = false }
+    }
+
+    /// One ticket per colour, swiped sideways; it snaps so one sits in the middle,
+    /// with its neighbours peeking at the sides, slightly smaller and dimmer.
+    private var paletteSlider: some View {
+        let ratio = style.designSize.height / style.designSize.width
+        let pageWidth = style.isPortrait ? Self.maxPreviewHeight / ratio : rowWidth * 0.8
+        let pageHeight = pageWidth * ratio
+        let side = max(0, (rowWidth + 28 - pageWidth) / 2)   // the slider reaches 14 pt past each side
+        let opts = options
+        let current = opts.first { $0.id == (draft ?? savedOption) } ?? opts[0]
+
+        return VStack(spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(opts) { opt in
+                        let b = opt.booking
+                        let seat = b.seatList.first ?? Seat(row: "", seat: "")
+                        TicketView(booking: b, seat: seat, number: b.ticketNumber(0, of: b.seatList.count), poster: poster)
+                            .allowsHitTesting(false)
+                            .frame(width: pageWidth, height: pageHeight)
+                            .contentShape(Rectangle())
+                            .onTapGesture { withAnimation(.smooth(duration: 0.4)) { draft = opt.id } }
+                            .scrollTransition(.interactive, axis: .horizontal) { content, phase in
+                                content
+                                    .scaleEffect(phase.isIdentity ? 1 : 0.9)
+                                    .opacity(phase.isIdentity ? 1 : 0.55)
+                            }
+                            .accessibilityLabel(opt.name)
+                            .accessibilityAddTraits(opt.id == current.id ? .isSelected : [])
+                            .id(opt.id)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .contentMargins(.horizontal, side, for: .scrollContent)
+            .scrollTargetBehavior(.viewAligned(limitBehavior: .always))   // one ticket per swipe
+            .scrollPosition(id: $draft, anchor: .center)
+            .frame(height: pageHeight)
+
+            .padding(.horizontal, -14)   // let neighbours peek right to the card's edges
+
+            // Name and position of the colour in the middle.
+            HStack(spacing: 8) {
+                Text(current.name)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Mono.text)
+                    .contentTransition(.opacity)
+                HStack(spacing: 5) {
+                    ForEach(opts) { opt in
+                        Capsule()
+                            .fill(opt.id == current.id ? Mono.text : Mono.tertiary)
+                            .frame(width: opt.id == current.id ? 16 : 6, height: 6)
+                    }
+                }
+                .accessibilityHidden(true)
+            }
+            .animation(.smooth(duration: 0.3), value: current.id)
         }
     }
 
