@@ -1,6 +1,7 @@
 import UIKit
 import SwiftUI
 import CoreText
+import UserNotifications
 
 @main
 struct TicketMakerApp: App {
@@ -8,6 +9,7 @@ struct TicketMakerApp: App {
 
     init() {
         FontLoader.registerBundledFonts()
+        UNUserNotificationCenter.current().delegate = NotificationRouter.shared
         // Tab bar matches the black-and-white pages and follows Light/Dark:
         // white bar + black selected items in Light, black bar + white selected items in Dark.
         let bar = UITabBarAppearance()

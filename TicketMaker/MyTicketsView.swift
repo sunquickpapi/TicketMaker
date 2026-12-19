@@ -42,6 +42,13 @@ struct MyTicketsView: View {
             .sheet(isPresented: $showRecap) {
                 RecapView(stats: DiaryStats(watched: model.watchedNights, me: model.settings.hostName), owner: model.settings.hostName)
             }
+            .onChange(of: model.openNight, initial: true) { _, id in
+                guard let id else { return }
+                tab = .tickets
+                path = NavigationPath()
+                path.append(NightRoute(id: id))
+                model.openNight = nil
+            }
             .task {
                 // Open on the Diary when there is nothing coming up but films to look back on.
                 guard !pickedSegment else { return }

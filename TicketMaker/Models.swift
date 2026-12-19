@@ -202,6 +202,9 @@ struct Booking: Codable, Equatable, Identifiable {
     var importedFrom = ""
     var sourceLink = ""          // e.g. the GSC SelfPrint ticket page
 
+    /// Photos from the night (file names in Application Support/NightPhotos), shared by the show's bookings.
+    var photos: [String] = []
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
     var duration: TimeInterval { TimeInterval(((runtime ?? 135) + 15) * 60) }
 
@@ -404,7 +407,8 @@ extension Booking {
         rating = v(.rating, rating); diaryNote = v(.diaryNote, diaryNote)
         isSaved = v(.isSaved, true)
         needsGuests = v(.needsGuests, false)
-        importedFrom = v(.importedFrom, ""); sourceLink = v(.sourceLink, "")   // bookings from before the Save button were already in My Tickets
+        importedFrom = v(.importedFrom, ""); sourceLink = v(.sourceLink, "")
+        photos = v(.photos, [String]())   // bookings from before the Save button were already in My Tickets
     }
 }
 

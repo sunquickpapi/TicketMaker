@@ -102,6 +102,7 @@ struct WallCard: View {
     let group: [Booking]
     let hideNames: Bool
     @State private var poster: UIImage?
+    @State private var photo: UIImage?
 
     var body: some View {
         let tickets = ShowTicket.all(group)
@@ -122,10 +123,25 @@ struct WallCard: View {
                         .offset(x: CGFloat(i + 1) * 4, y: CGFloat(i + 1) * -3)
                 }
                 TicketView(booking: booking, seat: front.seat, number: front.number, poster: poster)
+                    .overlay { if group[0].showHasEnded { AdmittedStamp(date: group[0].date) } }
                     .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
                     .rotationEffect(.degrees(tilt))
             }
             .frame(maxWidth: portrait ? 110 : .infinity)
+            .overlay(alignment: .bottomLeading) {
+                // First photo from the night, pinned like a polaroid.
+                if let photo {
+                    Image(uiImage: photo)
+                        .resizable().scaledToFill()
+                        .frame(width: 40, height: 40).clipped()
+                        .padding(3).padding(.bottom, 6)
+                        .background(Color.white)
+                        .shadow(color: .black.opacity(0.25), radius: 2, y: 1)
+                        .rotationEffect(.degrees(-tilt * 2 - 6))
+                        .offset(x: -6, y: 10)
+                        .accessibilityHidden(true)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 if tickets.count > 1 {
                     Text("×\(tickets.count)")
@@ -150,6 +166,7 @@ struct WallCard: View {
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
         .task(id: group[0].tmdbID) { poster = PosterStore.load(group[0].tmdbID) }
+        .task(id: group.flatMap(\.photos).first) { photo = group.flatMap(\.photos).first.flatMap(NightPhotos.load) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(booking.displayTitle), \(booking.formatted("d MMMM yyyy")), \(tickets.count == 1 ? "1 ticket" : "\(tickets.count) tickets")")
         .accessibilityHint("Opens this movie night")

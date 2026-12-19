@@ -11,6 +11,7 @@ struct AppSettings: Codable, Equatable {
     var remindHourBefore = true
     var remindersOn = false          // turned on once the user allows notifications
     var remindRelease = true         // Watchlist: remind on a Coming Soon film's release day
+    var remindRate = true            // "How was it?" 30 minutes after the film ends
 
     private static let key = "settings.v1"
 
@@ -56,6 +57,7 @@ extension AppSettings {
         remindHourBefore = v(.remindHourBefore, remindHourBefore)
         remindersOn = v(.remindersOn, remindersOn)
         remindRelease = v(.remindRelease, remindRelease)
+        remindRate = v(.remindRate, remindRate)
     }
 }
 
@@ -70,8 +72,8 @@ enum Reminders {
     static func schedule(_ b: Booking, settings: AppSettings) async {
         let center = UNUserNotificationCenter.current()
         let ids = ["\(b.id.uuidString)-day", "\(b.id.uuidString)-hour"]
-        center.removePendingNotificationRequests(withIdentifiers: ids)
-        guard settings.remindersOn, !b.isDraft, b.isSaved, b.date > Date() else { return }
+        center.removePendingNotificationRequests(withIdentifiers: ids + [RateReminder.id(b)])
+        guard settings.remindersOn, !b.isDraft, b.isSaved, RateReminder.time(b) > Date() else { return }
         let status = await center.notificationSettings().authorizationStatus
         guard status == .authorized || status == .provisional else { return }
 
@@ -83,6 +85,12 @@ enum Reminders {
         var plan: [(id: String, at: Date, title: String)] = []
         if settings.remindDayBefore { plan.append((ids[0], b.date.addingTimeInterval(-24 * 3600), "🎬 \(title) is tomorrow")) }
         if settings.remindHourBefore && b.hasTime { plan.append((ids[1], b.date.addingTimeInterval(-3600), "🍿 \(title) starts in 1 hour")) }
+
+        if settings.remindRate && RateReminder.time(b) > Date() {
+            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: RateReminder.time(b))
+            try? await center.add(UNNotificationRequest(identifier: RateReminder.id(b), content: RateReminder.content(b),
+                                                        trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+        }
 
         for p in plan where p.at > Date() {
             let content = UNMutableNotificationContent()
@@ -97,6 +105,6 @@ enum Reminders {
 
     static func cancel(_ b: Booking) {
         UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: ["\(b.id.uuidString)-day", "\(b.id.uuidString)-hour"])
+            .removePendingNotificationRequests(withIdentifiers: ["\(b.id.uuidString)-day", "\(b.id.uuidString)-hour", RateReminder.id(b)])
     }
 }

@@ -35,6 +35,8 @@ struct RootView: View {
             .tint(Mono.text)
             .environment(\.systemColorScheme, systemScheme)
             .onChange(of: model.bookings) { _, _ in model.save() }
+            // A tapped "How was it?" reminder: go to My Tickets, which opens the page.
+            .onChange(of: model.openNight, initial: true) { _, id in if id != nil { tab = .tickets } }
 
             if showSplash {
                 SplashView()

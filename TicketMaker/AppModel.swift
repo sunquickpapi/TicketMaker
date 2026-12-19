@@ -32,6 +32,9 @@ final class AppModel {
     var tmdbMessage = ""
     var hasTMDBKey: Bool { !tmdbKey.trimmingCharacters(in: .whitespaces).isEmpty }
 
+    /// Set when a "How was it?" reminder is tapped; My Tickets opens that Movie night page.
+    var openNight: UUID?
+
     /// Films the user wants to see (Discover → Watchlist).
     var watchlist: [WatchItem] = WatchlistStore.load()
 
@@ -200,6 +203,7 @@ final class AppModel {
         guard let b = bookings.first(where: { $0.id == id }) else { return }
         Reminders.cancel(b)
         bookings.removeAll { $0.id == id }
+        for name in b.photos where !bookings.contains(where: { $0.photos.contains(name) }) { NightPhotos.delete(name) }
         if bookings.isEmpty { bookings = [settings.newBooking()] }
         if currentID == id {
             currentID = bookings[0].id

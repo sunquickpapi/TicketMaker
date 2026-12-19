@@ -30,6 +30,7 @@ extension Booking {
             m.guests.merge(b.guests) { first, _ in first }
             if m.host.trimmingCharacters(in: .whitespaces).isEmpty { m.host = b.host; m.hostSeat = b.hostSeat }
             if m.rating == 0 { m.rating = b.rating }
+            for p in b.photos where !m.photos.contains(p) { m.photos.append(p) }
             if m.diaryNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { m.diaryNote = b.diaryNote }
             if m.tmdbID == nil { m.tmdbID = b.tmdbID; m.runtime = b.runtime; m.genres = b.genres; m.certification = b.certification }
         }
@@ -291,6 +292,10 @@ struct MovieNightView: View {
 
     @ViewBuilder
     private func afterShow(_ m: Booking, tickets: [ShowTicket]) -> some View {
+        section("Photos from the night") {
+            NightPhotosRow(showID: id, photos: m.photos)
+        }
+
         section("Your rating") {
             HStack(spacing: 6) {
                 ForEach(1...5, id: \.self) { i in
@@ -326,6 +331,7 @@ struct MovieNightView: View {
                 HStack(spacing: 10) {
                     ForEach(tickets) { t in
                         TicketView(booking: t.booking, seat: t.seat, number: t.number, poster: poster)
+                            .overlay { AdmittedStamp(date: t.booking.date) }
                             .frame(width: t.booking.style.isPortrait ? 96 : 170)
                     }
                 }
@@ -360,7 +366,9 @@ struct MovieNightView: View {
                     .foregroundStyle(Mono.secondary)
             } else {
                 ChipFlow(spacing: 8) {
-                    if !host.isEmpty { chip("\(host) · host", filled: true) }
+                    if !host.isEmpty {
+                        chip(!me.isEmpty && host.lowercased() == me.lowercased() ? "You · host" : "\(host) · host", filled: true)
+                    }
                     ForEach(people, id: \.self) { chip($0, filled: false) }
                 }
             }
