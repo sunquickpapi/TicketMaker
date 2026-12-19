@@ -345,6 +345,7 @@ struct HomeView: View {
 
 /// One style as a bar (name + description). Tapping opens a full preview with a Use button.
 struct StyleRow: View {
+    @Environment(AppModel.self) private var model
     let style: TicketStyle
     let booking: Booking
     var poster: UIImage? = nil
@@ -416,6 +417,7 @@ struct StyleRow: View {
     private var preview: some View {
         var b = booking
         b.style = style
+        b.palette = model.settings.defaultPalette(for: style)
         let seat = b.seatList.first ?? Seat(row: "", seat: "")
         return TicketView(booking: b, seat: seat, number: b.ticketNumber(0, of: b.seatList.count), poster: poster)
             .frame(maxWidth: style.isPortrait ? 230 : .infinity)

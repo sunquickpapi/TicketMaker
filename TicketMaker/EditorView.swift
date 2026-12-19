@@ -535,6 +535,32 @@ struct EditorView: View {
                 }
                 .buttonStyle(.borderless)
                 Text(model.booking.theme.label).font(.footnote).foregroundStyle(.secondary)
+            } else if model.booking.style.hasPalettes {
+                // Admit One, Express and VIP: three colour options that suit the style.
+                let style = model.booking.style
+                HStack(spacing: 10) {
+                    ForEach(style.palettes) { p in
+                        let selected = model.booking.currentPalette.id == p.id
+                        Button { model.booking.palette = p.id } label: {
+                            PaletteFill(style: style, palette: p)
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
+                                .overlay {
+                                    if selected {
+                                        Image(systemName: "checkmark.circle.fill")
+                                            .font(.title3)
+                                            .symbolRenderingMode(.palette)
+                                            .foregroundStyle(.white, .black)
+                                    }
+                                }
+                                .frame(height: 46)
+                        }
+                        .accessibilityLabel(p.name)
+                        .accessibilityAddTraits(selected ? .isSelected : [])
+                    }
+                }
+                .buttonStyle(.borderless)
+                Text(model.booking.currentPalette.name).font(.footnote).foregroundStyle(.secondary)
             }
 
             Picker("Language", selection: Binding(get: { model.booking.lang }, set: { model.setLanguage($0) })) {

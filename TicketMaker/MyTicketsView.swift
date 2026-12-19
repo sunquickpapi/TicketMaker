@@ -297,10 +297,10 @@ struct PosterThumb: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
-                booking.theme.border
+                booking.accentColour
                 Image(systemName: "ticket")
                     .font(.title3)
-                    .foregroundStyle(booking.theme.panel)
+                    .foregroundStyle(booking.accentText)
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))

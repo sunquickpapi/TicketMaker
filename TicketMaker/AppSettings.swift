@@ -5,6 +5,7 @@ import UserNotifications
 struct AppSettings: Codable, Equatable {
     var hostName = ""
     var myEmoji = ""                 // shown instead of your initials in Settings
+    var stylePalettes: [String: Int] = [:]   // default colour per style (Admit One, Express, VIP)
     var defaultStyle: TicketStyle = .classic
     var defaultLang: TicketLang = .en
     var defaultTheme: TicketTheme = .maroon
@@ -28,11 +29,14 @@ struct AppSettings: Codable, Equatable {
     }
 
     /// A fresh, empty booking with these defaults applied.
+    func defaultPalette(for style: TicketStyle) -> Int { stylePalettes[style.rawValue] ?? 0 }
+
     func newBooking(style: TicketStyle? = nil) -> Booking {
         var b = Booking()
         b.style = style ?? defaultStyle
         b.lang = defaultLang
         b.theme = defaultTheme
+        b.palette = defaultPalette(for: b.style)
         b.heading = defaultLang.strings.heading
         b.admit = defaultLang.strings.admit
         b.host = hostName
@@ -62,6 +66,7 @@ extension AppSettings {
         remindRate = v(.remindRate, remindRate)
         remindAnniversary = v(.remindAnniversary, remindAnniversary)
         myEmoji = v(.myEmoji, myEmoji)
+        stylePalettes = v(.stylePalettes, stylePalettes)
     }
 }
 

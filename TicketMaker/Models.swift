@@ -208,6 +208,9 @@ struct Booking: Codable, Equatable, Identifiable {
     /// Friends to put in a seat when "Who's coming?" opens (from "Plan a movie night" on a friend's page).
     var invitees: [String] = []
 
+    /// Colour option for Admit One, Express and VIP (0 = the style's original colours).
+    var palette = 0
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
     var duration: TimeInterval { TimeInterval(((runtime ?? 135) + 15) * 60) }
 
@@ -411,7 +414,8 @@ extension Booking {
         isSaved = v(.isSaved, true)
         needsGuests = v(.needsGuests, false)
         importedFrom = v(.importedFrom, ""); sourceLink = v(.sourceLink, "")
-        photos = v(.photos, [String]()); invitees = v(.invitees, [String]())   // bookings from before the Save button were already in My Tickets
+        photos = v(.photos, [String]()); invitees = v(.invitees, [String]())
+        palette = v(.palette, 0)   // bookings from before the Save button were already in My Tickets
     }
 }
 

@@ -42,10 +42,6 @@ struct TicketDefaultsPage: View {
                 Picker("Language", selection: $model.settings.defaultLang) {
                     ForEach(TicketLang.allCases) { Text($0.label).tag($0) }
                 }
-            } footer: {
-                if !model.settings.defaultStyle.usesTheme {
-                    Text("\(model.settings.defaultStyle.name) has its own colours. Colour choices are for Classic and Film Festival.")
-                }
             }
             .listRowBackground(Mono.card)
 
@@ -62,7 +58,23 @@ struct TicketDefaultsPage: View {
                 } header: {
                     Text("Colour · \(model.settings.defaultTheme.label)")
                 } footer: {
-                    Text("Used for every new ticket. You can still change each ticket in the editor.")
+                    Text("Used for every new Classic and Film Festival ticket. You can still change each ticket in the editor.")
+                }
+                .listRowBackground(Mono.card)
+            } else if model.settings.defaultStyle.hasPalettes {
+                // Admit One, Express and VIP: each remembers its own colour.
+                let style = model.settings.defaultStyle
+                Section {
+                    HStack(spacing: 12) {
+                        ForEach(style.palettes) { p in paletteSwatch(style, p) }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 2)
+                } header: {
+                    Text("Colour · \(style.palette(model.settings.defaultPalette(for: style)).name)")
+                } footer: {
+                    Text("Used for every new \(style.name) ticket. Each style keeps its own colour.")
                 }
                 .listRowBackground(Mono.card)
             }
@@ -80,6 +92,7 @@ struct TicketDefaultsPage: View {
         b.heading = s.defaultLang.strings.heading
         b.admit = s.defaultLang.strings.admit
         b.host = s.hostName
+        b.palette = s.defaultPalette(for: s.defaultStyle)
         return b
     }
 
@@ -91,6 +104,21 @@ struct TicketDefaultsPage: View {
             .shadow(color: .black.opacity(0.15), radius: 6, y: 3)
             .animation(.easeInOut(duration: 0.2), value: model.settings)
             .accessibilityLabel("Preview of a new ticket")
+    }
+
+    private func paletteSwatch(_ style: TicketStyle, _ p: TicketPalette) -> some View {
+        let selected = model.settings.defaultPalette(for: style) == p.id
+        return Button { model.settings.stylePalettes[style.rawValue] = p.id } label: {
+            PaletteFill(style: style, palette: p)
+                .frame(width: 34, height: 34)
+                .clipShape(Circle())
+                .overlay(Circle().strokeBorder(Mono.hairline, lineWidth: 1))
+                .padding(4)
+                .overlay(Circle().strokeBorder(selected ? Mono.text : Color.clear, lineWidth: 2))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(p.name)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func swatch(_ theme: TicketTheme) -> some View {

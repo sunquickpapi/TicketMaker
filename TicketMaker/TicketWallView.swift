@@ -117,7 +117,7 @@ struct WallCard: View {
                 // Other seats: plain cards in the ticket's colour peeking out behind.
                 ForEach(Array((0..<extra).reversed()), id: \.self) { i in
                     RoundedRectangle(cornerRadius: 6)
-                        .fill(booking.theme.border.opacity(i == 0 ? 0.55 : 0.3))
+                        .fill(booking.accentColour.opacity(i == 0 ? 0.55 : 0.3))
                         .aspectRatio(booking.style.designSize.width / booking.style.designSize.height, contentMode: .fit)
                         .rotationEffect(.degrees(tilt + Double(i + 1) * (tilt >= 0 ? 3.5 : -3.5)))
                         .offset(x: CGFloat(i + 1) * 4, y: CGFloat(i + 1) * -3)

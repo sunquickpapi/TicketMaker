@@ -164,7 +164,8 @@ struct DashedLine: Shape {
 
 struct AdmitOneTicket: View {
     let t: TicketData
-    private let ink = Color(hex: 0x111111)
+    private var pal: TicketPalette { t.b.currentPalette }
+    private var ink: Color { pal.ink }
 
     var body: some View {
         let b = t.b, L = t.L
@@ -221,14 +222,14 @@ struct AdmitOneTicket: View {
 
             // Barcode
             VStack(spacing: 4) {
-                Barcode(text: t.barcodeText).frame(width: 280, height: 64)
+                Barcode(text: t.barcodeText, color: ink).frame(width: 280, height: 64)
                 Text("\(b.bookingNo) · \(t.seatCode)").font(.cond(14)).tracking(6).lineLimit(1)
             }
             .vertical(.degrees(90), length: 290, thickness: 118)
             .frame(width: 118)
         }
         .foregroundStyle(ink)
-        .background(RoundedRectangle(cornerRadius: 26).fill(.white))
+        .background(RoundedRectangle(cornerRadius: 26).fill(pal.paper))
         .overlay(RoundedRectangle(cornerRadius: 26).strokeBorder(ink, lineWidth: 3))
     }
 }
@@ -237,7 +238,7 @@ struct AdmitOneTicket: View {
 
 struct ExpressTicket: View {
     let t: TicketData
-    private let blue = Color(hex: 0x2D5D8E)
+    private var blue: Color { t.b.currentPalette.band }   // the band colour (Blue / Green / Red line)
     private let paper = Color(hex: 0xFBFBF9)
     private let grey = Color(hex: 0x8A8A88)
     private let ink = Color(hex: 0x141414)
@@ -357,8 +358,9 @@ struct ExpressTicket: View {
 
 struct VipPassTicket: View {
     let t: TicketData
-    private let pink = Color(hex: 0xF7D6DE)
-    private let ink = Color(hex: 0x151515)
+    private var pal: TicketPalette { t.b.currentPalette }
+    private var pink: Color { pal.base }
+    private var ink: Color { pal.ink }
 
     var body: some View {
         let b = t.b, L = t.L
@@ -367,8 +369,8 @@ struct VipPassTicket: View {
                 .font(TicketFont.script(44)).lineLimit(1).minimumScaleFactor(0.5)
                 .vertical(.degrees(-90), length: 400, thickness: 76)
                 .frame(width: 76, height: 424)
-                .background(Color(hex: 0xF3C3CF))
-                .overlay(alignment: .trailing) { Rectangle().fill(Color(hex: 0xE59CB0)).frame(width: 2) }
+                .background(pal.side)
+                .overlay(alignment: .trailing) { Rectangle().fill(pal.edge).frame(width: 2) }
 
             ZStack(alignment: .top) {
                 VStack {
@@ -384,7 +386,9 @@ struct VipPassTicket: View {
                             Text(b.admitText(for: t.seat).capitalized).font(TicketFont.times(22)).lineLimit(1).minimumScaleFactor(0.6)
                         }
                         HStack(alignment: .top, spacing: 16) {
-                            Image("VipArt").resizable().scaledToFit().frame(width: 200, height: 230)
+                            Image("VipArt").renderingMode(.template).resizable().scaledToFit()
+                                .foregroundStyle(ink)   // one-colour art, drawn in the palette's ink
+                                .frame(width: 200, height: 230)
                             VStack(alignment: .leading, spacing: 0) {
                                 Text("\(L.nowShowing):").font(TicketFont.times(20))
                                 Text(t.title).font(TicketFont.times(46)).lineLimit(2).minimumScaleFactor(0.45)
@@ -402,7 +406,7 @@ struct VipPassTicket: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Barcode(text: t.barcodeText, vertical: true, color: ink)
+                    Barcode(text: t.barcodeText, vertical: true, color: Color(hex: 0x151515))   // always dark on its white box
                         .padding(.horizontal, 6).padding(.vertical, 8)
                         .frame(width: 70, height: 316)
                         .background(.white)
@@ -439,8 +443,8 @@ struct VipPassTicket: View {
         Canvas { ctx, size in
             var x: CGFloat = 0
             while x < size.width {
-                ctx.fill(Path(CGRect(x: x, y: 0, width: 16, height: size.height)), with: .color(Color(hex: 0xF0B7C5)))
-                ctx.fill(Path(CGRect(x: x + 16, y: 0, width: 16, height: size.height)), with: .color(Color(hex: 0xF9E1E7)))
+                ctx.fill(Path(CGRect(x: x, y: 0, width: 16, height: size.height)), with: .color(pal.stripeA))
+                ctx.fill(Path(CGRect(x: x + 16, y: 0, width: 16, height: size.height)), with: .color(pal.stripeB))
                 x += 32
             }
         }
