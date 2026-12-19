@@ -63,14 +63,20 @@ final class AppModel {
     var hasSavedBooking: Bool { !savedBookings.isEmpty }
 
     /// What Home previews use: the current booking if filled in, else a sample.
+    /// Sample details for the style previews on Create. "Use <style>" always starts a new
+    /// ticket, so the preview shows the sample film in your default colour, language and name,
+    /// never the details of the last booking you opened.
     var previewBooking: Booking {
-        let b = booking
-        if !b.isDraft { return b }
         var s = Booking.sample
-        s.theme = b.theme; s.lang = b.lang; s.heading = b.heading; s.admit = b.admit; s.host = b.host
+        let d = settings
+        s.theme = d.defaultTheme
+        s.lang = d.defaultLang
+        s.heading = d.defaultLang.strings.heading
+        s.admit = d.defaultLang.strings.admit
+        s.host = d.hostName
         return s
     }
-    var previewPoster: UIImage? { booking.isDraft ? nil : poster }
+    var previewPoster: UIImage? { nil }
 
     // MARK: Storage
 

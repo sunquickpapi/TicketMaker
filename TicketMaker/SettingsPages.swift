@@ -42,25 +42,33 @@ struct TicketDefaultsPage: View {
                 Picker("Language", selection: $model.settings.defaultLang) {
                     ForEach(TicketLang.allCases) { Text($0.label).tag($0) }
                 }
+            } footer: {
+                if !model.settings.defaultStyle.usesTheme {
+                    Text("\(model.settings.defaultStyle.name) has its own colours. Colour choices are for Classic and Film Festival.")
+                }
             }
             .listRowBackground(Mono.card)
 
-            Section {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 12) {
-                        ForEach(TicketTheme.allCases) { theme in swatch(theme) }
+            // Only Classic and Film Festival can change colour (same as the editor).
+            if model.settings.defaultStyle.usesTheme {
+                Section {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 12) {
+                            ForEach(TicketTheme.allCases) { theme in swatch(theme) }
+                        }
+                        .padding(.vertical, 6)
+                        .padding(.horizontal, 2)
                     }
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 2)
+                } header: {
+                    Text("Colour · \(model.settings.defaultTheme.label)")
+                } footer: {
+                    Text("Used for every new ticket. You can still change each ticket in the editor.")
                 }
-            } header: {
-                Text("Colour · \(model.settings.defaultTheme.label)")
-            } footer: {
-                Text("Used for every new ticket. You can still change each ticket in the editor.")
+                .listRowBackground(Mono.card)
             }
-            .listRowBackground(Mono.card)
         }
         .settingsPage("Ticket defaults")
+        .animation(.default, value: model.settings.defaultStyle)
     }
 
     private var sample: Booking {

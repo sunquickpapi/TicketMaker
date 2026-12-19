@@ -54,7 +54,9 @@ struct SettingsView: View {
 
     private var defaultsSummary: String {
         let s = model.settings
-        return "\(s.defaultStyle.name) · \(s.defaultTheme.label)"
+        // Colour only means something for Classic and Film Festival.
+        return s.defaultStyle.usesTheme ? "\(s.defaultStyle.name) · \(s.defaultTheme.label)"
+                                        : "\(s.defaultStyle.name) · \(s.defaultLang.label)"
     }
 
     private var remindersSummary: String {
