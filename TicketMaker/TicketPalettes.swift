@@ -1,10 +1,11 @@
 import SwiftUI
 
-// MARK: - Palettes for Admit One, Express and VIP Movie Pass
+// MARK: - Palettes for Admit One, Express, VIP Movie Pass and Film Festival
 //
-// Classic and Film Festival use `TicketTheme` (four colours). The other three styles each
-// keep their own look and get three palettes that suit it. Option 0 is today's colours,
-// so existing tickets (palette 0) look exactly as before.
+// Classic uses `TicketTheme` (four colours). The other styles each keep their own look and
+// get three palettes that suit it. Option 0 is today's colours, so existing tickets
+// (palette 0) look as before. Film Festival's palettes are card stocks: the movie poster
+// fills its top panel, so the colour changes the card, title and ink instead.
 
 struct TicketPalette: Identifiable, Equatable {
     let id: Int
@@ -20,6 +21,11 @@ struct TicketPalette: Identifiable, Equatable {
     var edge = Color(hex: 0xE59CB0)
     var stripeA = Color(hex: 0xF0B7C5)
     var stripeB = Color(hex: 0xF9E1E7)
+    // Film Festival (card stock; `ink` is the body text)
+    var card = Color(hex: 0xD8C3A5)
+    var accent = Color(hex: 0x7A4A30)      // title, "You're invited to", invited line
+    var panel = Color(hex: 0x2F6B68)       // behind the clapperboard art until the poster loads
+    var glow = 0.25                        // soft light on the card
 }
 
 extension TicketStyle {
@@ -43,12 +49,19 @@ extension TicketStyle {
              TicketPalette(id: 2, name: "Midnight", ink: Color(hex: 0xF1DFA8),
                            base: Color(hex: 0x1E1E22), side: Color(hex: 0x2A2A30), edge: Color(hex: 0x4A4A52),
                            stripeA: Color(hex: 0x33333A), stripeB: Color(hex: 0x1A1A1D))]
-        case .classic, .festival:
+        case .festival:
+            [TicketPalette(id: 0, name: "Kraft", ink: Color(hex: 0x1C1712),
+                           card: Color(hex: 0xD8C3A5), accent: Color(hex: 0x7A4A30), panel: Color(hex: 0x2F6B68), glow: 0.25),
+             TicketPalette(id: 1, name: "Ivory", ink: Color(hex: 0x1C1712),
+                           card: Color(hex: 0xF2EADB), accent: Color(hex: 0x7A1F2B), panel: Color(hex: 0x7A1F2B), glow: 0.35),
+             TicketPalette(id: 2, name: "Noir", ink: Color(hex: 0xEDE6D6),
+                           card: Color(hex: 0x1B1A18), accent: Color(hex: 0xC9A45C), panel: Color(hex: 0x3B3428), glow: 0.05)]
+        case .classic:
             []
         }
     }
 
-    /// Admit One, Express and VIP choose a palette; Classic and Film Festival choose a theme.
+    /// Admit One, Express, VIP and Film Festival choose a palette; Classic chooses a theme.
     var hasPalettes: Bool { !palettes.isEmpty }
 
     /// The palette at `index`, kept in range (an unknown index falls back to today's colours).
@@ -62,7 +75,7 @@ extension TicketStyle {
 extension Booking {
     var currentPalette: TicketPalette { style.palette(palette) }
 
-    /// The colour's name for this ticket: a palette for Admit One / Express / VIP, else the theme.
+    /// The colour's name for this ticket: its palette, or the theme for Classic.
     var colourName: String { style.hasPalettes ? currentPalette.name : theme.label }
 
     /// The ticket's main colour, for small things drawn around it (poster placeholder, Wall cards).
@@ -71,7 +84,8 @@ extension Booking {
         case .admitOne: currentPalette.ink
         case .express: currentPalette.band
         case .vipPass: currentPalette.edge
-        case .classic, .festival: theme.border
+        case .festival: currentPalette.accent
+        case .classic: theme.border
         }
     }
 
@@ -81,13 +95,14 @@ extension Booking {
         case .admitOne: currentPalette.paper
         case .express: .white
         case .vipPass: currentPalette.base
-        case .classic, .festival: theme.panel
+        case .festival: currentPalette.card
+        case .classic: theme.panel
         }
     }
 }
 
 /// What a palette looks like in a swatch: paper and ink split diagonally (Admit One),
-/// the band colour (Express), or the stripes (VIP).
+/// the band colour (Express), the stripes (VIP), or card and title colour (Film Festival).
 struct PaletteFill: View {
     let style: TicketStyle
     let palette: TicketPalette
@@ -113,7 +128,12 @@ struct PaletteFill: View {
                 }
             }
             .background(palette.base)
-        case .classic, .festival:
+        case .festival:
+            ZStack {
+                palette.card
+                DiagonalHalf().fill(palette.accent)
+            }
+        case .classic:
             Color.clear
         }
     }

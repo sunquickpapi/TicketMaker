@@ -144,7 +144,7 @@ enum TicketStyle: String, CaseIterable, Codable, Identifiable {
     }
     var isPortrait: Bool { designSize.height > designSize.width }
     /// Whether the Look colour changes this style.
-    var usesTheme: Bool { self == .classic || self == .festival }
+    var usesTheme: Bool { self == .classic }   // the others use palettes (TicketPalettes.swift)
 }
 
 // MARK: - Booking

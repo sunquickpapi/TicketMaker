@@ -456,14 +456,15 @@ struct VipPassTicket: View {
 
 struct FestivalTicket: View {
     let t: TicketData
-    private let ink = Color(hex: 0x1C1712)
-    private let brown = Color(hex: 0x7A4A30)
+    private var pal: TicketPalette { t.b.currentPalette }   // card stock: Kraft, Ivory or Noir
+    private var ink: Color { pal.ink }
+    private var brown: Color { pal.accent }
 
     var body: some View {
         let b = t.b, L = t.L
         VStack(alignment: .leading, spacing: 0) {
             ZStack {
-                b.theme.border
+                pal.panel
                 if let poster = t.poster {
                     Image(uiImage: poster).resizable().scaledToFill()
                 } else {
@@ -523,8 +524,8 @@ struct FestivalTicket: View {
         .frame(width: 420, height: 1180, alignment: .top)
         .background {
             RoundedRectangle(cornerRadius: 26)
-                .fill(Color(hex: 0xD8C3A5))
-                .overlay(RadialGradient(colors: [.white.opacity(0.25), .clear], center: UnitPoint(x: 0.2, y: 0.3), startRadius: 0, endRadius: 260))
+                .fill(pal.card)
+                .overlay(RadialGradient(colors: [.white.opacity(pal.glow), .clear], center: UnitPoint(x: 0.2, y: 0.3), startRadius: 0, endRadius: 260))
                 .overlay(RadialGradient(colors: [Color(hex: 0x785028, opacity: 0.12), .clear], center: UnitPoint(x: 0.8, y: 0.7), startRadius: 0, endRadius: 300))
                 .clipShape(RoundedRectangle(cornerRadius: 26))
         }

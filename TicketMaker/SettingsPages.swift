@@ -58,11 +58,11 @@ struct TicketDefaultsPage: View {
                 } header: {
                     Text("Colour · \(model.settings.defaultTheme.label)")
                 } footer: {
-                    Text("Used for every new Classic and Film Festival ticket. You can still change each ticket in the editor.")
+                    Text("Used for every new Classic ticket. You can still change each ticket in the editor.")
                 }
                 .listRowBackground(Mono.card)
             } else if model.settings.defaultStyle.hasPalettes {
-                // Admit One, Express and VIP: each remembers its own colour.
+                // Admit One, Express, VIP and Film Festival: each remembers its own colour.
                 let style = model.settings.defaultStyle
                 Section {
                     HStack(spacing: 12) {

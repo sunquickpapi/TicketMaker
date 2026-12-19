@@ -353,6 +353,10 @@ struct StyleRow: View {
     let isExpanded: Bool
     let toggle: () -> Void
     let use: () -> Void
+    @State private var showingFull = false
+
+    /// Tallest a preview may be in the list. Vertical styles (Film Festival) shrink to fit it.
+    private static let maxPreviewHeight: CGFloat = 400
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -412,16 +416,91 @@ struct StyleRow: View {
         .background(isExpanded ? Mono.cardRaised : Mono.card, in: RoundedRectangle(cornerRadius: 18))
         .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(isExpanded ? Mono.strongLine : Mono.hairline, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 18))
+        .fullScreenCover(isPresented: $showingFull) {
+            FullTicketPreview(style: style, booking: previewBooking, poster: poster) {
+                showingFull = false
+                use()
+            }
+        }
     }
 
-    private var preview: some View {
+    private var previewBooking: Booking {
         var b = booking
         b.style = style
         b.palette = model.settings.defaultPalette(for: style)
+        return b
+    }
+
+    /// The whole ticket, never taller than `maxPreviewHeight`; tap it to see it full screen.
+    private var preview: some View {
+        let b = previewBooking
         let seat = b.seatList.first ?? Seat(row: "", seat: "")
-        return TicketView(booking: b, seat: seat, number: b.ticketNumber(0, of: b.seatList.count), poster: poster)
-            .frame(maxWidth: style.isPortrait ? 230 : .infinity)
-            .frame(maxWidth: .infinity)
-            .allowsHitTesting(false)
+        let ratio = style.designSize.width / style.designSize.height
+        let maxWidth = style.isPortrait ? Self.maxPreviewHeight * ratio : .infinity
+        return Button { showingFull = true } label: {
+            TicketView(booking: b, seat: seat, number: b.ticketNumber(0, of: b.seatList.count), poster: poster)
+                .allowsHitTesting(false)
+                .frame(maxWidth: maxWidth)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .padding(6)
+                }
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Preview of \(style.name)")
+        .accessibilityHint("Opens the ticket full size")
+    }
+}
+
+/// One style's sample ticket as large as the screen allows, with "Use" and Close.
+struct FullTicketPreview: View {
+    let style: TicketStyle
+    let booking: Booking
+    var poster: UIImage?
+    let use: () -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+            VStack(spacing: 18) {
+                HStack {
+                    Text(style.name)
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 44, height: 44)
+                            .background(.white.opacity(0.14), in: Circle())
+                    }
+                    .accessibilityLabel("Close")
+                }
+
+                GeometryReader { geo in
+                    let ratio = style.designSize.width / style.designSize.height
+                    let width = min(geo.size.width, geo.size.height * ratio)
+                    let seat = booking.seatList.first ?? Seat(row: "", seat: "")
+                    TicketView(booking: booking, seat: seat, number: booking.ticketNumber(0, of: booking.seatList.count), poster: poster)
+                        .frame(width: width)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel("\(style.name) ticket, full size")
+                }
+
+                Button(action: use) { Text("Use \(style.name)") }
+                    .buttonStyle(MonoButtonStyle())
+                    .colorScheme(.dark)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+        }
     }
 }
