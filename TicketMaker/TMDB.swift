@@ -25,7 +25,7 @@ enum TMDB {
 
     // MARK: Models
 
-    struct Movie: Decodable, Identifiable, Hashable {
+    struct Movie: Codable, Identifiable, Hashable {
         let id: Int
         let title: String
         let releaseDate: String?
@@ -76,13 +76,22 @@ enum TMDB {
     }
 
     /// Films in Malaysian cinemas now ("now_playing") or soon ("upcoming").
-    static func list(_ kind: String, key: String, region: String = "MY") async throws -> [Movie] {
-        let page: SearchPage = try await get("/movie/\(kind)", [
+    static func list(_ kind: String, key: String, region: String = "MY", page: Int = 1) async throws -> [Movie] {
+        let result: SearchPage = try await get("/movie/\(kind)", [
             URLQueryItem(name: "region", value: region),
             URLQueryItem(name: "language", value: "en-US"),
-            URLQueryItem(name: "page", value: "1")
+            URLQueryItem(name: "page", value: String(page))
         ], key: key)
-        return page.results
+        return result.results
+    }
+
+    /// The first two pages (about 40 films), fetched together, without repeats.
+    /// If page 2 fails, page 1 is still returned.
+    static func fullList(_ kind: String, key: String) async throws -> [Movie] {
+        async let first = list(kind, key: key, page: 1)
+        async let second = try? list(kind, key: key, page: 2)
+        var seen = Set<Int>()
+        return (try await first + (await second ?? [])).filter { seen.insert($0.id).inserted }
     }
 
     static func details(_ id: Int, key: String) async throws -> Details {

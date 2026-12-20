@@ -19,6 +19,9 @@ struct DiscoverView: View {
     @Environment(AppModel.self) private var model
     @State private var feed: Feed = .nowShowing
     @State private var movies: [Feed: [TMDB.Movie]] = [:]
+    @State private var updated: [Feed: Date] = [:]
+    @State private var restored = false
+    @Environment(\.scenePhase) private var scenePhase
     @State private var loading = false
     @State private var error = ""
     @State private var selected: TMDB.Movie?
@@ -43,6 +46,8 @@ struct DiscoverView: View {
                             }
                             .pickerStyle(.segmented)
 
+                            if feed != .watchlist { updatedLine }
+
                             if feed == .watchlist {
                                 watchlistGrid
                             } else if loading && (movies[feed] ?? []).isEmpty {
@@ -65,7 +70,14 @@ struct DiscoverView: View {
                         .padding()
                     }
                     .refreshable { await load(feed, force: true) }
-                    .task(id: feed) { await load(feed) }
+                    .task(id: feed) {
+                        restoreSaved()
+                        await load(feed)
+                    }
+                    // Back in the app after a while: refresh if the list is from an earlier day or 6+ hours old.
+                    .onChange(of: scenePhase) { _, phase in
+                        if phase == .active { Task { await load(feed) } }
+                    }
                 }
             }
             .background(Mono.background.ignoresSafeArea())
@@ -150,23 +162,100 @@ struct DiscoverView: View {
         return b.isPast ? "Watched" : "Planned · " + b.formatted("EEE d MMM")
     }
 
+    // MARK: Loading and freshness
+
+    /// "Updated 2 hours ago", or "Updating…" while a refresh runs.
+    private var updatedLine: some View {
+        TimelineView(.periodic(from: .now, by: 60)) { ctx in
+            HStack(spacing: 6) {
+                if loading {
+                    ProgressView().controlSize(.mini)
+                    Text("Updating…")
+                } else if let when = updated[feed] {
+                    Image(systemName: "clock.arrow.circlepath")
+                    Text("Updated \(Self.ago(when, now: ctx.date))")
+                    if !error.isEmpty { Text("· couldn’t refresh") }
+                }
+            }
+            .font(.caption)
+            .foregroundStyle(Mono.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .animation(.easeInOut(duration: 0.2), value: loading)
+        }
+    }
+
+    private static func ago(_ date: Date, now: Date) -> String {
+        if now.timeIntervalSince(date) < 60 { return "just now" }
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .full
+        return f.localizedString(for: date, relativeTo: now)
+    }
+
+    /// A list needs fetching again when it's from an earlier day or more than 6 hours old.
+    private func isStale(_ f: Feed) -> Bool {
+        guard let when = updated[f], !(movies[f] ?? []).isEmpty else { return true }
+        return !Calendar.current.isDateInToday(when) || Date().timeIntervalSince(when) > 6 * 3600
+    }
+
+    /// Shows the last saved lists straight away (also offline), once per launch.
+    private func restoreSaved() {
+        guard !restored else { return }
+        restored = true
+        for (raw, entry) in DiscoverStore.load() {
+            guard let f = Feed(rawValue: raw) else { continue }
+            movies[f] = f == .comingSoon ? Self.stillComing(entry.movies) : entry.movies
+            updated[f] = entry.updated
+        }
+    }
+
+    private static func stillComing(_ list: [TMDB.Movie]) -> [TMDB.Movie] {
+        let today = ISO8601DateFormatter.dateOnly.string(from: Date())
+        return list.filter { ($0.releaseDate ?? "") > today }
+            .sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
+    }
+
     private func load(_ f: Feed, force: Bool = false) async {
-        guard f != .watchlist else { return }
-        if !force, let cached = movies[f], !cached.isEmpty { return }
+        guard f != .watchlist, model.hasTMDBKey, !loading else { return }
+        guard force || isStale(f) else { return }
         loading = true
         error = ""
         defer { loading = false }
         do {
-            var list = try await TMDB.list(f.rawValue, key: model.tmdbKey)
-            if f == .comingSoon {
-                let today = ISO8601DateFormatter.dateOnly.string(from: Date())
-                list = list.filter { ($0.releaseDate ?? "") > today }
-                    .sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
-            }
-            movies[f] = list
+            var list = try await TMDB.fullList(f.rawValue, key: model.tmdbKey)
+            if f == .comingSoon { list = Self.stillComing(list) }
+            withAnimation(.easeInOut(duration: 0.25)) { movies[f] = list }
+            updated[f] = Date()
+            DiscoverStore.save(f.rawValue, movies: list)
         } catch {
+            // Keep showing the saved list; the line above it says the refresh failed.
             self.error = error.localizedDescription
         }
+    }
+}
+
+/// The last Now Showing / Coming Soon lists, saved on the phone (discover.json) with when they were fetched.
+enum DiscoverStore {
+    struct Entry: Codable {
+        var updated: Date
+        var movies: [TMDB.Movie]
+    }
+
+    private static var fileURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("discover.json")
+    }
+
+    static func load() -> [String: Entry] {
+        guard let data = try? Data(contentsOf: fileURL),
+              let saved = try? JSONDecoder().decode([String: Entry].self, from: data) else { return [:] }
+        return saved
+    }
+
+    static func save(_ feed: String, movies: [TMDB.Movie]) {
+        var all = load()
+        all[feed] = Entry(updated: Date(), movies: movies)
+        if let data = try? JSONEncoder().encode(all) { try? data.write(to: fileURL, options: .atomic) }
     }
 }
 
