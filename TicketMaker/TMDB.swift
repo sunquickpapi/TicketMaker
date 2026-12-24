@@ -197,12 +197,20 @@ enum PosterStore {
 
     private static func file(_ id: Int) -> URL { folder.appendingPathComponent("\(id).jpg") }
 
+    private static let cache = NSCache<NSNumber, UIImage>()
+
+    static func has(_ id: Int) -> Bool { FileManager.default.fileExists(atPath: file(id).path) }
+
     static func load(_ id: Int?) -> UIImage? {
-        guard let id, let data = try? Data(contentsOf: file(id)) else { return nil }
-        return UIImage(data: data)
+        guard let id else { return nil }
+        if let hit = cache.object(forKey: NSNumber(value: id)) { return hit }
+        guard let data = try? Data(contentsOf: file(id)), let image = UIImage(data: data) else { return nil }
+        cache.setObject(image, forKey: NSNumber(value: id))
+        return image
     }
 
     static func save(_ image: UIImage, id: Int) {
+        cache.setObject(image, forKey: NSNumber(value: id))
         if let data = image.jpegData(compressionQuality: 0.88) { try? data.write(to: file(id)) }
     }
 }

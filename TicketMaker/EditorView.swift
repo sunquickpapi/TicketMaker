@@ -572,12 +572,15 @@ struct EditorView: View {
             field("Left strip", "ADMIT ONE", $model.booking.admit)
             field("Booking no.", "0123456789", $model.booking.bookingNo)
 
-            Button("Reset to sample", role: .destructive) { confirmReset = true }
-                .confirmationDialog("Reset this ticket to the sample?", isPresented: $confirmReset, titleVisibility: .visible) {
-                    Button("Reset to sample", role: .destructive) { model.reset() }
+            // Only while it isn't in My Tickets, so a real ticket can't be replaced by the sample.
+            if !model.booking.isSaved {
+                Button("Fill with sample details", role: .destructive) { confirmReset = true }
+                .confirmationDialog("Fill this ticket with the sample?", isPresented: $confirmReset, titleVisibility: .visible) {
+                    Button("Fill with sample details", role: .destructive) { model.reset() }
                 } message: {
                     Text("The movie, date, cinema and seats are replaced with the sample. This can’t be undone.")
                 }
+            }
         }
     }
 
@@ -717,13 +720,14 @@ struct EditorView: View {
 
 /// Shown after a receipt is read: who is inviting (the host) and who sits in each seat.
 /// With 2+ seats the host is one of the people going, so they pick a seat too.
-/// With 1 seat the ticket is for a guest, and the host is asked for separately.
+/// With 1 seat the ticket is yours, or it's for a guest and shows who invited them.
 struct GuestNamesSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @State private var names: [String: String] = [:]
     @State private var hostSeat = ""
-    @State private var hostOnly = ""          // 1-seat case: host who isn't going
+    @State private var hostOnly = ""          // 1-seat case: you, or the host who isn't going
+    @State private var mine = true            // 1-seat case: is the ticket yours?
     @FocusState private var focused: String?
 
     private var seats: [Seat] { model.booking.seatList.filter { !$0.code.isEmpty } }
@@ -769,21 +773,26 @@ struct GuestNamesSheet: View {
                     }
                 } else if let seat = seats.first {
                     Section {
-                        nameRow(seat, index: 0, placeholder: "Guest name")
+                        Picker("Whose ticket is it?", selection: $mine) {
+                            Text("Mine").tag(true)
+                            Text("A guest’s").tag(false)
+                        }
+                        .pickerStyle(.segmented)
+                        if !mine { nameRow(seat, index: 0, placeholder: "Guest name") }
+                        LabeledContent(mine ? "Your name" : "Invited by") {
+                            TextField(mine ? "Your name" : "Host name", text: $hostOnly)
+                                .multilineTextAlignment(.trailing)
+                                .textInputAutocapitalization(.words)
+                                .autocorrectionDisabled()
+                                .focused($focused, equals: "host")
+                                .submitLabel(.done)
+                                .onSubmit { save() }
+                        }
                     } header: {
-                        Text("Guest")
-                    }
-                    Section {
-                        TextField("Host name", text: $hostOnly)
-                            .textInputAutocapitalization(.words)
-                            .autocorrectionDisabled()
-                            .focused($focused, equals: "host")
-                            .submitLabel(.done)
-                            .onSubmit { save() }
-                    } header: {
-                        Text("Invited by")
+                        Text("Seat \(seat.code)")
                     } footer: {
-                        Text("One ticket: it’s for your guest, and shows “Invited by” your name.")
+                        Text(mine ? "A solo movie night. The ticket carries your name."
+                                  : "The ticket carries your guest’s name and says who invited them.")
                     }
                 }
             }
@@ -836,6 +845,12 @@ struct GuestNamesSheet: View {
     /// Puts the tapped name in the seat being typed in, else the first empty seat
     /// (guests' seats before the host's), then moves on to the next empty one.
     private func pick(_ name: String) {
+        if !shared && mine {        // tapping a friend means the single ticket is for them
+            mine = false
+            if let seat = seats.first { names[seat.code] = name }
+            focused = nil
+            return
+        }
         if let f = focused, f != "host", seats.contains(where: { $0.code == f }),
            (names[f] ?? "").trimmingCharacters(in: .whitespaces).isEmpty {
             names[f] = name
@@ -865,12 +880,16 @@ struct GuestNamesSheet: View {
             if (names[hostSeat] ?? "").isEmpty, !b.host.isEmpty { names[hostSeat] = b.host }
         } else {
             hostOnly = b.host
+            let guest = (seats.first.flatMap { names[$0.code] } ?? "").trimmingCharacters(in: .whitespaces)
+            mine = b.invitees.isEmpty && (guest.isEmpty || guest.lowercased() == b.host.lowercased())
+            if mine { names = [:] }
         }
         // Planned from a friend's page: put them in the first free guest seat.
         for name in b.invitees where !names.values.contains(where: { $0.lowercased() == name.lowercased() }) {
             let free = seats.map(\.code).filter { (names[$0] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }
             if let seat = free.first(where: { !shared || $0 != hostSeat }) { names[seat] = name }
         }
+        if !shared && mine { focused = hostOnly.isEmpty ? "host" : nil; return }
         focused = seats.first { (names[$0.code] ?? "").isEmpty }?.code ?? (shared ? nil : "host")
     }
 
@@ -884,10 +903,17 @@ struct GuestNamesSheet: View {
         if shared {
             b.hostSeat = hostSeat
             b.host = b.guests[hostSeat] ?? ""
+        } else if mine, let seat = seats.first {
+            let me = hostOnly.trimmingCharacters(in: .whitespaces)
+            b.host = me
+            b.guests[seat.code] = me.isEmpty ? nil : me
+            b.hostSeat = me.isEmpty ? "" : seat.code
+            if model.settings.hostName.isEmpty { model.settings.hostName = me }    // so you aren't listed as a friend
         } else {
             b.hostSeat = ""
             b.host = hostOnly.trimmingCharacters(in: .whitespaces)
         }
+        b.forgetOldSeats()
         model.booking = b
         dismiss()
     }

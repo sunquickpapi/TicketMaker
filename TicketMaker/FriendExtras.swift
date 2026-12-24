@@ -2,7 +2,6 @@ import UIKit
 import SwiftUI
 import Contacts
 import ContactsUI
-import UserNotifications
 
 // MARK: - Friend profiles
 //
@@ -134,6 +133,8 @@ struct FriendEditSheet: View {
 
     @State private var p = FriendProfile()
     @State private var pickingContact = false
+    @State private var picked: [String] = []     // photos copied in while this sheet was open
+    @State private var kept = ""                 // the one that was saved
 
     var body: some View {
         NavigationStack {
@@ -185,6 +186,7 @@ struct FriendEditSheet: View {
                         var saved = p
                         saved.emoji = saved.emoji.trimmingCharacters(in: .whitespaces)
                         saved.phone = saved.phone.trimmingCharacters(in: .whitespaces)
+                        kept = saved.photo
                         model.setProfile(friend.id, saved)
                         dismiss()
                     }
@@ -193,6 +195,8 @@ struct FriendEditSheet: View {
             }
             .background(ContactPicker(isPresented: $pickingContact) { use($0) })
             .onAppear { p = model.profile(friend.id) }
+            // Cancelled, or picked twice: don't leave the unused copies behind.
+            .onDisappear { for name in picked where name != kept { NightPhotos.delete(name) } }
         }
     }
 
@@ -216,6 +220,7 @@ struct FriendEditSheet: View {
         let thumb = contact.isKeyAvailable(CNContactThumbnailImageDataKey) ? contact.thumbnailImageData : nil
         if let data = full ?? thumb, let name = NightPhotos.save(data) {
             p.photo = name
+            picked.append(name)
         }
         if contact.isKeyAvailable(CNContactPhoneNumbersKey),
            let number = (contact.phoneNumbers.first { $0.label == CNLabelPhoneNumberMobile } ?? contact.phoneNumbers.first)?.value.stringValue {
@@ -252,35 +257,6 @@ struct ContactPicker: UIViewControllerRepresentable {
 
         func contactPickerDidCancel(_ picker: CNContactPickerViewController) {
             parent.isPresented = false
-        }
-    }
-}
-
-// MARK: - Movie-night anniversary reminder
-
-enum FriendReminders {
-    static let prefix = "anniv-"
-
-    /// One reminder per friend, a year after your first movie night together, at 10 am.
-    static func schedule(_ friends: [Friend], settings: AppSettings) async {
-        let center = UNUserNotificationCenter.current()
-        let pending = await center.pendingNotificationRequests().map(\.identifier).filter { $0.hasPrefix(prefix) }
-        center.removePendingNotificationRequests(withIdentifiers: pending)
-        guard settings.remindersOn, settings.remindAnniversary else { return }
-        let cal = Calendar.current
-        for f in friends {
-            guard let first = f.watched.last,
-                  let year = cal.date(byAdding: .year, value: 1, to: first.date),
-                  let at = cal.date(bySettingHour: 10, minute: 0, second: 0, of: year), at > Date() else { continue }
-            let c = UNMutableNotificationContent()
-            c.title = "🎞️ A year of movie nights with \(f.name)"
-            c.body = "Your first together: \(first.displayTitle), \(first.formatted("d MMM yyyy"))."
-            c.sound = .default
-            c.userInfo = ["friend": f.id]
-            let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: at)
-            try? await center.add(UNNotificationRequest(identifier: prefix + f.id.filter { $0.isLetter || $0.isNumber },
-                                                        content: c,
-                                                        trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
         }
     }
 }

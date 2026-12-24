@@ -1,5 +1,4 @@
 import Foundation
-import UserNotifications
 
 // MARK: - Watchlist
 //
@@ -55,34 +54,11 @@ enum WatchlistStore {
 }
 
 enum ReleaseReminders {
-    private static func id(_ movieID: Int) -> String { "watch-\(movieID)" }
-
     /// The moment the reminder fires: 9 am on release day, or nil if that has passed.
     static func fireDate(_ item: WatchItem) -> Date? {
         guard let iso = item.releaseDate, let day = ISO8601DateFormatter.dateOnly.date(from: iso),
               let at = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day),
               at > Date() else { return nil }
         return at
-    }
-
-    /// Replaces this film's release-day reminder (or just removes it when reminders are off).
-    static func schedule(_ item: WatchItem, settings: AppSettings) async {
-        let center = UNUserNotificationCenter.current()
-        center.removePendingNotificationRequests(withIdentifiers: [id(item.id)])
-        guard settings.remindersOn, settings.remindRelease, let at = fireDate(item) else { return }
-        let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = "🎟️ \(item.title) is out today"
-        content.body = "It’s on your watchlist. Open Discover to plan a movie night."
-        content.sound = .default
-        let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: at)
-        let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        try? await center.add(UNNotificationRequest(identifier: id(item.id), content: content, trigger: trigger))
-    }
-
-    static func cancel(_ movieID: Int) {
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [id(movieID)])
     }
 }

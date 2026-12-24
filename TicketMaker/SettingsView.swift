@@ -49,7 +49,6 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden)
         .background(Mono.background.ignoresSafeArea())
         .modifier(MonoPage(title: "Settings", isRoot: isRoot))
-        .onChange(of: model.settings) { _, _ in model.saveSettings() }
     }
 
     private var defaultsSummary: String {

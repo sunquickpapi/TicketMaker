@@ -10,6 +10,8 @@ import UserNotifications
 
 nonisolated enum NightPhotos {
     static let maxCount = 3
+    /// Decoded photos, so typing a note doesn't read them from disk again on every key.
+    private static let cache = NSCache<NSString, UIImage>()
 
     private static var folder: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -38,14 +40,20 @@ nonisolated enum NightPhotos {
     }
 
     static func write(_ data: Data, name: String) {
-        try? data.write(to: folder.appendingPathComponent(name), options: .atomic)
+        let safe = (name as NSString).lastPathComponent     // names come from a backup file
+        try? data.write(to: folder.appendingPathComponent(safe), options: .atomic)
+        cache.removeObject(forKey: safe as NSString)
     }
 
     static func load(_ name: String) -> UIImage? {
-        UIImage(contentsOfFile: folder.appendingPathComponent(name).path)
+        if let hit = cache.object(forKey: name as NSString) { return hit }
+        guard let image = UIImage(contentsOfFile: folder.appendingPathComponent(name).path) else { return nil }
+        cache.setObject(image, forKey: name as NSString)
+        return image
     }
 
     static func delete(_ name: String) {
+        cache.removeObject(forKey: name as NSString)
         try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
     }
 }
@@ -213,34 +221,9 @@ struct AdmittedStamp: View {
     }()
 }
 
-// MARK: - "How was it?" notification
+// MARK: - Tapped notifications
 
-enum RateReminder {
-    /// One reminder per show, so two bookings for the same show share it.
-    static func id(_ b: Booking) -> String {
-        let title = b.title.lowercased().filter { $0.isLetter || $0.isNumber }
-        return "rate-\(title)-\(Int(b.date.timeIntervalSince1970 / 60))"
-    }
-
-    /// 30 minutes after the film ends (runtime + trailers); 11 am the next day if there's no time.
-    static func time(_ b: Booking) -> Date {
-        if b.hasTime { return b.date.addingTimeInterval(b.duration + 30 * 60) }
-        let cal = Calendar.current
-        let next = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: b.date)) ?? b.date
-        return cal.date(bySettingHour: 11, minute: 0, second: 0, of: next) ?? next
-    }
-
-    static func content(_ b: Booking) -> UNMutableNotificationContent {
-        let c = UNMutableNotificationContent()
-        c.title = "⭐ How was \(b.title.isEmpty ? "the movie" : b.title)?"
-        c.body = "Rate it, add a note and a photo while it’s fresh."
-        c.sound = .default
-        c.userInfo = ["night": b.id.uuidString]
-        return c
-    }
-}
-
-/// Opens the Movie night page when a "How was it?" reminder is tapped, and shows
+/// Opens the Movie night page when a show's reminder is tapped, and shows
 /// reminders as banners while the app is open.
 nonisolated final class NotificationRouter: NSObject, UNUserNotificationCenterDelegate {
     static let shared = NotificationRouter()

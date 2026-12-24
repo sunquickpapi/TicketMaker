@@ -151,7 +151,11 @@ enum ReceiptParser {
         var out = ParsedReceipt()
 
         // 2. Time first: it can carry the real date of an after-midnight show, e.g. "2:30AM (Fri 18 Dec)"
-        out.time = findTime(v["time"] ?? v["date"] ?? all)
+        // A labelled value may be written loosely ("9.30", "9 PM"); elsewhere only a clear time counts,
+        // so a price (22.50) or a date (18.12.2026) is never taken for the showtime.
+        out.time = v["time"].flatMap { findTime($0, labelled: true) }
+            ?? v["date"].flatMap { findTime($0) }
+            ?? findTime(all)
         var day: DateComponents?
         if let t = v["time"], let p = Rx.groups("\\(([^)]+)\\)", in: t) {
             day = findDate(p[1], today: today)
@@ -185,7 +189,7 @@ enum ReceiptParser {
         }
 
         // 5. Seats — OCR-tolerant: "F1O, Fl1" → F10, F11
-        var seats = seatCodes(in: v["seats"] ?? "")
+        var seats = seatCodes(in: Seat.expandRanges(v["seats"] ?? ""))
         if seats.isEmpty {
             // No Seats label found: take a line made only of seat codes, e.g. "FIO,F1l".
             for line in lines where isSeatLine(line) {
@@ -288,7 +292,25 @@ enum ReceiptParser {
         "aug": 8, "ogo": 8, "sep": 9, "oct": 10, "okt": 10, "nov": 11, "dec": 12, "dis": 12
     ]
 
-    private static func month(_ word: String) -> Int? { months[String(word.prefix(3)).lowercased()] }
+    private static let monthNames = ["january", "february", "march", "april", "may", "june", "july", "august",
+                                     "september", "october", "november", "december", "januari", "februari", "mac",
+                                     "mei", "jun", "julai", "ogos", "oktober", "disember"]
+
+    /// "Dec", "Sept", "Disember" → month number. Other words that start alike ("Junior", "Marvel") are not months.
+    private static func month(_ word: String) -> Int? {
+        let w = word.lowercased()
+        guard w.count >= 3, monthNames.contains(where: { $0.hasPrefix(w) }) else { return nil }
+        return months[String(w.prefix(3))]
+    }
+
+    /// Only dates that exist: no 45/19, no 31 February.
+    private static func real(_ y: Int?, _ m: Int?, _ d: Int?) -> DateComponents? {
+        guard let y, let m, let d else { return nil }
+        let c = DateComponents(year: y, month: m, day: d)
+        var probe = c
+        probe.calendar = Calendar(identifier: .gregorian)
+        return probe.isValidDate ? c : nil
+    }
 
     /// A date written without a year is taken as the next time that date comes round.
     static func inferYear(month: Int, day: Int, today: Date) -> DateComponents {
@@ -302,32 +324,49 @@ enum ReceiptParser {
 
     static func findDate(_ t: String, today: Date) -> DateComponents? {
         guard !t.isEmpty else { return nil }
-        if let m = Rx.groups("\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b", in: t) {
-            return DateComponents(year: Int(m[1]), month: Int(m[2]), day: Int(m[3]))
+        for m in Rx.all("\\b(\\d{4})-(\\d{1,2})-(\\d{1,2})\\b", in: t) {
+            if let c = real(Int(m[1]), Int(m[2]), Int(m[3])) { return c }
         }
-        if let m = Rx.groups("\\b(\\d{1,2})[/.](\\d{1,2})[/.](\\d{2,4})\\b", in: t), var y = Int(m[3]) {
+        for m in Rx.all("\\b(\\d{1,2})[/.-](\\d{1,2})[/.-](\\d{4}|\\d{2})\\b", in: t) {
+            guard var y = Int(m[3]) else { continue }
             if y < 100 { y += 2000 }
-            return DateComponents(year: y, month: Int(m[2]), day: Int(m[1]))
+            if let c = real(y, Int(m[2]), Int(m[1])) { return c }
         }
-        for m in Rx.all("\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+([A-Za-z]{3,9})\\.?,?(?:\\s+(\\d{4}))?", in: t) {
+        // "18 Dec 2026", "18Dec2026", "18-Dec-26", "18th December"
+        for m in Rx.all("(?<!\\d)(\\d{1,2})(?:st|nd|rd|th)?[\\s-]*([A-Za-z]{3,9})\\.?,?(?:[\\s-]*(\\d{4})|-(\\d{2})(?!\\d))?", in: t) {
             guard let mo = month(m[2]), let d = Int(m[1]) else { continue }
-            if let y = Int(m[3]) { return DateComponents(year: y, month: mo, day: d) }
-            return inferYear(month: mo, day: d, today: today)
+            let y = Int(m[3]) ?? Int(m[4]).map { $0 + 2000 }
+            let c = y == nil ? inferYear(month: mo, day: d, today: today) : DateComponents(year: y, month: mo, day: d)
+            if let ok = real(c.year, c.month, c.day) { return ok }
         }
         for m in Rx.all("\\b([A-Za-z]{3,9})\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b,?(?:\\s+(\\d{4}))?", in: t) {
             guard let mo = month(m[1]), let d = Int(m[2]) else { continue }
-            if let y = Int(m[3]) { return DateComponents(year: y, month: mo, day: d) }
-            return inferYear(month: mo, day: d, today: today)
+            let c = Int(m[3]).map { DateComponents(year: $0, month: mo, day: d) } ?? inferYear(month: mo, day: d, today: today)
+            if let ok = real(c.year, c.month, c.day) { return ok }
         }
         return nil
     }
 
-    static func findTime(_ t: String) -> (hour: Int, minute: Int)? {
-        guard let m = Rx.groups("\\b(\\d{1,2})[:.](\\d{2})\\s*([ap]\\.?m\\.?)?", in: t),
-              var h = Int(m[1]), let mi = Int(m[2]), mi < 60 else { return nil }
-        let ap = m[3].lowercased().first
-        if ap == "p", h < 12 { h += 12 }
-        if ap == "a", h == 12 { h = 0 }
-        return h < 24 ? (h, mi) : nil
+    /// The first clear time in the text: "9:30 PM", "9.30pm", "21:30", "9 PM". A dotted time without am/pm
+    /// ("21.30") is only trusted when the line is labelled, or when it isn't part of a price or a date.
+    static func findTime(_ t: String, labelled: Bool = false) -> (hour: Int, minute: Int)? {
+        let patterns = ["(?<![\\d.:/])(\\d{1,2})[:.](\\d{2})\\s*([ap])\\.?\\s?m\\b",
+                        "(?<![\\d.:/])(\\d{1,2})()\\s*([ap])\\.?m\\b",
+                        "(?<![\\d.:/])(\\d{1,2}):(\\d{2})(?![\\d/])()",
+                        labelled ? "(?<![\\d.:/])(\\d{1,2})\\.(\\d{2})(?![\\d./])()"
+                                 : "(?<![\\d.:/])(?<!rm)(?<!rm )(?<!\\$)(\\d{1,2})\\.(\\d{2})(?![\\d./])()"]
+        for p in patterns {
+            for m in Rx.all(p, in: t) {
+                guard var h = Int(m[1]) else { continue }
+                let mi = Int(m[2]) ?? 0
+                guard mi < 60 else { continue }
+                let ap = m[3].lowercased()
+                if !ap.isEmpty && !(1...12).contains(h) && h > 23 { continue }
+                if ap == "p", h < 12 { h += 12 }
+                if ap == "a", h == 12 { h = 0 }
+                if h < 24 { return (h, mi) }
+            }
+        }
+        return nil
     }
 }

@@ -22,12 +22,15 @@ struct DiscoverView: View {
     @State private var updated: [Feed: Date] = [:]
     @State private var restored = false
     @Environment(\.scenePhase) private var scenePhase
-    @State private var loading = false
-    @State private var error = ""
+    @State private var loadingFeeds: Set<Feed> = []
+    @State private var errors: [Feed: String] = [:]
     @State private var selected: TMDB.Movie?
     @State private var path: [UUID] = []
 
     private let columns = [GridItem(.adaptive(minimum: 104, maximum: 160), spacing: 14, alignment: .top)]
+
+    private var loading: Bool { loadingFeeds.contains(feed) }
+    private var error: String { errors[feed] ?? "" }
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -69,10 +72,14 @@ struct DiscoverView: View {
                         }
                         .padding()
                     }
-                    .refreshable { await load(feed, force: true) }
+                    .refreshable {
+                        let f = feed
+                        await Task { await load(f, force: true) }.value     // finishes even if the page redraws
+                    }
                     .task(id: feed) {
                         restoreSaved()
-                        await load(feed)
+                        let f = feed
+                        await Task { await load(f) }.value      // switching lists doesn't cancel this one
                     }
                     // Back in the app after a while: refresh if the list is from an earlier day or 6+ hours old.
                     .onChange(of: scenePhase) { _, phase in
@@ -215,11 +222,11 @@ struct DiscoverView: View {
     }
 
     private func load(_ f: Feed, force: Bool = false) async {
-        guard f != .watchlist, model.hasTMDBKey, !loading else { return }
+        guard f != .watchlist, model.hasTMDBKey, !loadingFeeds.contains(f) else { return }
         guard force || isStale(f) else { return }
-        loading = true
-        error = ""
-        defer { loading = false }
+        loadingFeeds.insert(f)
+        errors[f] = nil
+        defer { loadingFeeds.remove(f) }
         do {
             var list = try await TMDB.fullList(f.rawValue, key: model.tmdbKey)
             if f == .comingSoon { list = Self.stillComing(list) }
@@ -228,7 +235,7 @@ struct DiscoverView: View {
             DiscoverStore.save(f.rawValue, movies: list)
         } catch {
             // Keep showing the saved list; the line above it says the refresh failed.
-            self.error = error.localizedDescription
+            errors[f] = error.localizedDescription
         }
     }
 }
@@ -339,6 +346,7 @@ private struct MovieSheet: View {
     let plan: () -> Void
     @Environment(AppModel.self) private var model
     @State private var details: TMDB.Details?
+    @State private var detailsFailed = false
     @State private var planning = false
 
     var body: some View {
@@ -364,6 +372,9 @@ private struct MovieSheet: View {
                             Text([details.certification, runtime].filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(.subheadline).foregroundStyle(Mono.secondary)
                             Text(details.genres.prefix(3).map(\.name).joined(separator: ", "))
+                                .font(.caption).foregroundStyle(Mono.tertiary)
+                        } else if detailsFailed {
+                            Text("Couldn’t load the rating and runtime.")
                                 .font(.caption).foregroundStyle(Mono.tertiary)
                         } else {
                             ProgressView().padding(.top, 4)
@@ -414,7 +425,10 @@ private struct MovieSheet: View {
             .padding(20)
         }
         .background(Mono.background.ignoresSafeArea())
-        .task { details = try? await TMDB.details(movie.id, key: model.tmdbKey) }
+        .task {
+            details = try? await TMDB.details(movie.id, key: model.tmdbKey)
+            detailsFailed = details == nil
+        }
     }
 
     private func footnote(watching: Bool) -> String {

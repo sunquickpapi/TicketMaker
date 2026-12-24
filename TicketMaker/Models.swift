@@ -153,6 +153,16 @@ struct Seat: Hashable {
     var row: String
     var seat: String
     var code: String { row + seat }
+
+    /// "F10-F13" or "F10 to F13" → "F10, F11, F12, F13" (same row, at most 12 seats).
+    static func expandRanges(_ text: String) -> String {
+        var out = text
+        for m in Rx.all("\\b([A-Z]{1,2})(\\d{1,3})\\s*(?:-|–|—|to)\\s*([A-Z]{1,2})(\\d{1,3})\\b", in: text) {
+            guard m[1].uppercased() == m[3].uppercased(), let a = Int(m[2]), let b = Int(m[4]), a < b, b - a < 12 else { continue }
+            out = out.replacingOccurrences(of: m[0], with: (a...b).map { m[1] + String($0) }.joined(separator: ", "))
+        }
+        return out
+    }
 }
 
 struct Booking: Codable, Equatable, Identifiable {
@@ -208,11 +218,17 @@ struct Booking: Codable, Equatable, Identifiable {
     /// Friends to put in a seat when "Who's coming?" opens (from "Plan a movie night" on a friend's page).
     var invitees: [String] = []
 
-    /// Colour option for Admit One, Express and VIP (0 = the style's original colours).
+    /// Colour option for every style but Classic (0 = the style's original colours).
     var palette = 0
 
+    /// Imported while TMDB couldn't be reached: look the film up again later.
+    var movieLookupPending = false
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
-    var duration: TimeInterval { TimeInterval(((runtime ?? 135) + 15) * 60) }
+    var duration: TimeInterval {
+        let minutes = runtime.flatMap { $0 > 0 ? $0 : nil } ?? 135      // older bookings may hold TMDB's 0 = unknown
+        return TimeInterval((minutes + 15) * 60)
+    }
 
     var runtimeText: String {
         guard let r = runtime, r > 0 else { return "" }
@@ -246,12 +262,20 @@ struct Booking: Codable, Equatable, Identifiable {
         return "\(lang.strings.invitedBy) \(h)"
     }
 
-    /// Show has started more than 3 hours ago.
-    var isPast: Bool { date.addingTimeInterval(3 * 3600) < Date() }
+    /// When the film is over: runtime + trailers, or the end of the day when the show has no time.
+    var endDate: Date {
+        if hasTime { return date.addingTimeInterval(duration) }
+        let cal = Calendar.current
+        return cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: date)) ?? date
+    }
 
-    /// "Tonight", "Tomorrow", "In 3 days", "Watched".
+    /// The film is over, so the booking belongs in the Diary.
+    var isPast: Bool { endDate <= Date() }
+
+    /// "Tonight", "Tomorrow", "In 3 days", "Showing now", "Watched".
     var countdown: String {
         if isPast { return "Watched" }
+        if hasTime && date <= Date() { return "Showing now" }
         let cal = Calendar.current
         let days = cal.dateComponents([.day], from: cal.startOfDay(for: Date()), to: cal.startOfDay(for: date)).day ?? 0
         switch days {
@@ -264,6 +288,23 @@ struct Booking: Codable, Equatable, Identifiable {
     mutating func clearMovie() {
         tmdbID = nil; posterPath = nil; runtime = nil
         certification = ""; genres = ""; releaseYear = ""
+    }
+
+    /// Same film, same show time, same cinema and hall — e.g. two receipts for one movie night.
+    func sameShow(as other: Booking) -> Bool {
+        func norm(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces).lowercased() }
+        return !norm(title).isEmpty && norm(title) == norm(other.title)
+            && norm(cinema) == norm(other.cinema) && norm(hall) == norm(other.hall)
+            && hasTime == other.hasTime
+            && (hasTime ? abs(date.timeIntervalSince(other.date)) < 60
+                        : Calendar.current.isDate(date, inSameDayAs: other.date))
+    }
+
+    /// Drops names for seats that aren't on the booking any more.
+    mutating func forgetOldSeats() {
+        let codes = Set(seatList.map(\.code))
+        guests = guests.filter { codes.contains($0.key) }
+        if !codes.contains(hostSeat) { hostSeat = "" }
     }
 
     static func randomNumber() -> String { String(UInt64.random(in: 1_000_000_000...9_999_999_999)) }
@@ -285,7 +326,7 @@ struct Booking: Codable, Equatable, Identifiable {
     /// "F10, F11" → [Seat(F,10), Seat(F,11)]. A seat listed twice ("F10, F10", often an OCR
     /// double read) counts once. Always returns at least one entry.
     var seatList: [Seat] {
-        let spaced = seats.replacingOccurrences(of: "\\s+(?=[A-Za-z]{1,2}\\s*\\d)", with: ",", options: .regularExpression)
+        let spaced = Seat.expandRanges(seats).replacingOccurrences(of: "\\s+(?=[A-Za-z]{1,2}\\s*\\d)", with: ",", options: .regularExpression)
         let parts = spaced.components(separatedBy: CharacterSet(charactersIn: ",;/&\n"))
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
@@ -411,11 +452,12 @@ extension Booking {
         certification = v(.certification, certification); genres = v(.genres, genres)
         releaseYear = v(.releaseYear, releaseYear); usePoster = v(.usePoster, usePoster)
         rating = v(.rating, rating); diaryNote = v(.diaryNote, diaryNote)
-        isSaved = v(.isSaved, true)
+        isSaved = v(.isSaved, true)   // bookings from before the Save button were already in My Tickets
         needsGuests = v(.needsGuests, false)
         importedFrom = v(.importedFrom, ""); sourceLink = v(.sourceLink, "")
         photos = v(.photos, [String]()); invitees = v(.invitees, [String]())
-        palette = v(.palette, 0)   // bookings from before the Save button were already in My Tickets
+        palette = v(.palette, 0)
+        movieLookupPending = v(.movieLookupPending, false)
     }
 }
 

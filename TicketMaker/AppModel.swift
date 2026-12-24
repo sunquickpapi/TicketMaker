@@ -1,6 +1,7 @@
 import UIKit
 import SwiftUI
 import Observation
+import UserNotifications
 
 @Observable
 final class AppModel {
@@ -42,7 +43,14 @@ final class AppModel {
     /// Films the user wants to see (Discover → Watchlist).
     var watchlist: [WatchItem] = WatchlistStore.load()
 
+    /// Goes up when a poster arrives, so lists showing a placeholder pick it up.
+    var posterRevision = 0
+
     @ObservationIgnored private var reminderTask: Task<Void, Never>?
+    @ObservationIgnored private var healing = false
+    /// The saved files couldn't be read yet (iPhone not unlocked since a restart). Nothing is
+    /// written until they could, so an empty list never replaces the user's tickets.
+    @ObservationIgnored private var storageLocked = false
 
     /// The booking being edited. Reading/writing it goes straight to `bookings`.
     var booking: Booking {
@@ -62,7 +70,6 @@ final class AppModel {
     var watched: [Booking] { savedBookings.filter { $0.isPast }.sorted { $0.date > $1.date } }
     var hasSavedBooking: Bool { !savedBookings.isEmpty }
 
-    /// What Home previews use: the current booking if filled in, else a sample.
     /// Sample details for the style previews on Create. "Use <style>" always starts a new
     /// ticket, so the preview shows the sample film in your default colour, language and name,
     /// never the details of the last booking you opened.
@@ -80,21 +87,17 @@ final class AppModel {
 
     // MARK: Storage
 
-    private static var fileURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("bookings.json")
-    }
     private static let legacyKey = "booking.v2"   // single booking from earlier versions
 
     init() {
         var list: [Booking] = []
-        if let data = try? Data(contentsOf: AppModel.fileURL),
-           let saved = try? JSONDecoder().decode([Booking].self, from: data) {
-            list = saved
-        } else if let data = UserDefaults.standard.data(forKey: AppModel.legacyKey),
-                  let old = try? JSONDecoder().decode(Booking.self, from: data) {
-            list = [old]          // bring the old single booking across
+        var locked = false
+        switch BookingStore.load() {
+        case .bookings(let saved): list = saved
+        case .locked: locked = true
+        case .none:
+            if let data = UserDefaults.standard.data(forKey: AppModel.legacyKey),
+               let old = try? JSONDecoder().decode(Booking.self, from: data) { list = [old] }   // bring the old single booking across
         }
         list.removeAll { $0.isDraft }
         let loadedSettings = AppSettings.load()
@@ -104,24 +107,72 @@ final class AppModel {
         settings = loadedSettings
         bookings = list
         currentID = current
+        storageLocked = locked
         poster = PosterStore.load(list.first { $0.id == current }?.tmdbID)
     }
 
-    func save() {
-        let keep = bookings.filter { !$0.isDraft || $0.id == currentID }
-        if let data = try? JSONEncoder().encode(keep) {
-            try? data.write(to: AppModel.fileURL, options: .atomic)
+    /// Reads everything again if it couldn't be read at launch. True once the files are available.
+    @discardableResult
+    func unlockStorage() -> Bool {
+        guard storageLocked else { return true }
+        let saved: [Booking]
+        switch BookingStore.load() {
+        case .locked: return false
+        case .bookings(let list): saved = list
+        case .none: saved = []
         }
-        scheduleReminders(for: booking)
+        storageLocked = false
+        settings = AppSettings.load()
+        watchlist = WatchlistStore.load()
+        friendProfiles = FriendProfileStore.load()
+        tmdbKey = KeyStore.read()
+        let mine = bookings.filter { !$0.isDraft }          // anything started in the meantime
+        bookings = mine + saved.filter { b in !b.isDraft && !mine.contains { $0.id == b.id } }
+        if bookings.isEmpty { bookings = [settings.newBooking()] }
+        if !bookings.contains(where: { $0.id == currentID }) { currentID = bookings[0].id }
+        return true
+    }
+
+    func save() {
+        guard unlockStorage() else { return }
+        BookingStore.save(bookings.filter { !$0.isDraft || $0.id == currentID })
+        syncReminders()
     }
 
     func saveSettings() {
+        guard unlockStorage() else { return }
         settings.save()
-        Task {
-            for b in savedBookings { await Reminders.schedule(b, settings: settings) }
-            for w in watchlist { await ReleaseReminders.schedule(w, settings: settings) }
-            await FriendReminders.schedule(friends, settings: settings)
+        syncReminders()
+    }
+
+    // MARK: Reminders
+
+    /// Every reminder that should exist right now (see ReminderPlan).
+    private var reminderPlan: [PlannedReminder] {
+        ReminderPlan.make(
+            bookings: savedBookings.sorted { $0.createdAt < $1.createdAt },
+            releases: watchlist.compactMap { w in ReleaseReminders.fireDate(w).map { (id: w.id, title: w.title, at: $0) } },
+            anniversaries: friends.compactMap { f in f.watched.last.map { Anniversary(friendID: f.id, name: f.name, first: $0) } },
+            settings: settings)
+    }
+
+    /// Updates the reminders shortly after a change (once typing stops).
+    private func syncReminders() {
+        reminderTask?.cancel()
+        reminderTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.5))
+            guard !Task.isCancelled else { return }
+            await Reminders.sync(self.reminderPlan)
         }
+    }
+
+    /// Asks for notifications the first time a booking is saved, when it's clear what they're for.
+    @MainActor
+    func offerReminders() async {
+        guard !settings.remindersOn, await Reminders.status() == .notDetermined else { return }
+        guard await Reminders.requestPermission() else { return }
+        settings.remindersOn = true
+        saveSettings()
     }
 
     // MARK: Watchlist
@@ -133,18 +184,16 @@ final class AppModel {
         if isWatching(movie.id) {
             removeWatch(movie.id)
         } else {
-            let item = WatchItem(movie)
-            watchlist.insert(item, at: 0)
+            watchlist.insert(WatchItem(movie), at: 0)
             WatchlistStore.save(watchlist)
-            let s = settings
-            Task { await ReleaseReminders.schedule(item, settings: s) }
+            syncReminders()
         }
     }
 
     func removeWatch(_ movieID: Int) {
         watchlist.removeAll { $0.id == movieID }
         WatchlistStore.save(watchlist)
-        ReleaseReminders.cancel(movieID)
+        syncReminders()
     }
 
     /// A saved booking for this film, if the user already planned it.
@@ -190,16 +239,29 @@ final class AppModel {
         change(&bookings[i])
     }
 
-    func duplicate(_ id: UUID) {
-        guard var copy = bookings.first(where: { $0.id == id }) else { return }
+    /// Starts a new, unsaved booking with the same film, cinema and look. Seats, names, rating, note and
+    /// photos belong to the original, so they aren't copied. Returns the copy, ready for the editor.
+    func duplicate(_ id: UUID) -> UUID? {
+        guard var copy = bookings.first(where: { $0.id == id }) else { return nil }
         copy.id = UUID()
         copy.createdAt = Date()
+        copy.seats = ""
         copy.guests = [:]
         copy.hostSeat = ""
+        copy.invitees = []
         copy.rating = 0
         copy.diaryNote = ""
+        copy.photos = []
+        copy.bookingNo = Booking.randomNumber()
+        copy.importedFrom = ""
+        copy.sourceLink = ""
+        copy.needsGuests = false
+        copy.isSaved = false
+        bookings.removeAll { $0.isDraft || !$0.isSaved }
         bookings.insert(copy, at: 0)
-        save()
+        select(copy.id)
+        status = "Copy of \(copy.displayTitle). Change the date and add the seats, then save it."
+        return copy.id
     }
 
     /// "Save to My Tickets": the booking appears in My Tickets and its reminders are set.
@@ -208,11 +270,11 @@ final class AppModel {
         b.isSaved = true
         booking = b
         status = "Saved to My Tickets."
+        Task { await offerReminders() }
     }
 
     func delete(_ id: UUID) {
         guard let b = bookings.first(where: { $0.id == id }) else { return }
-        Reminders.cancel(b)
         bookings.removeAll { $0.id == id }
         for name in b.photos where !bookings.contains(where: { $0.photos.contains(name) }) { NightPhotos.delete(name) }
         if bookings.isEmpty { bookings = [settings.newBooking()] }
@@ -232,29 +294,18 @@ final class AppModel {
         status = ""
     }
 
-    private func scheduleReminders(for b: Booking) {
-        guard settings.remindersOn else { return }
-        reminderTask?.cancel()
-        let s = settings
-        reminderTask = Task {
-            try? await Task.sleep(for: .seconds(1.5))   // wait until typing stops
-            guard !Task.isCancelled else { return }
-            await Reminders.schedule(b, settings: s)
-            await FriendReminders.schedule(self.friends, settings: s)
-        }
-    }
-
+    /// Fills an unsaved ticket with the sample details; the look (style, colour, language) stays.
     func reset() {
-        let style = booking.style
+        let old = booking
+        guard !old.isSaved else { return }      // never over a ticket that's in My Tickets
         var b = Booking.sample
-        b.id = booking.id
-        b.style = style
+        b.id = old.id
+        b.style = old.style; b.theme = old.theme; b.palette = old.palette
+        b.lang = old.lang; b.heading = old.lang.strings.heading; b.admit = old.lang.strings.admit
+        b.host = settings.hostName
         booking = b
         poster = nil
-        matches = []
-        tmdbMessage = ""
-        receipt = ""
-        found = ""
+        resetEditorState()
         status = "Sample restored."
     }
 
@@ -267,8 +318,6 @@ final class AppModel {
         booking.lang = lang
     }
 
-    /// Reads `receipt` and fills the booking. Returns the names of key details the receipt lacked.
-    @discardableResult
     /// Writes what a receipt gave into a booking (title, cinema, hall, seats, type, number, date and time).
     static func apply(_ p: ParsedReceipt, to b: inout Booking) {
         b.title = p.title ?? ""
@@ -299,9 +348,10 @@ final class AppModel {
     }
 
     /// Shortcuts: makes and saves a new booking from a GSC ticket link, leaving the one being edited alone.
-    /// A ticket already in My Tickets (same booking number and day) isn't added twice.
+    /// A ticket already in My Tickets isn't added twice.
     @MainActor
     func importGSCTicket(from url: URL) async throws -> (Booking, isNew: Bool) {
+        guard unlockStorage() else { throw GSCTicket.ImportError.locked }
         let text = try await GSCTicket.receiptText(from: url)
         var p = ReceiptParser.parse(text)
         var seen = Set<String>()
@@ -310,42 +360,32 @@ final class AppModel {
 
         var b = settings.newBooking()
         Self.apply(p, to: &b)
-        if let no = p.bookingNo,
-           let old = savedBookings.first(where: { $0.bookingNo == no && Calendar.current.isDate($0.date, inSameDayAs: b.date) }) {
-            return (old, false)
-        }
+        if let old = savedBookings.first(where: { Self.isSameTicket($0, b, link: url) }) { return (old, false) }
         b.isSaved = true
         b.needsGuests = !p.seats.isEmpty   // ask "Who's coming?" the first time it's opened
         b.importedFrom = "GSC e-ticket"
         b.sourceLink = url.absoluteString
+        b.movieLookupPending = !b.title.isEmpty
         bookings.append(b)
         save()
 
-        // Poster, age rating, runtime and genres from TMDB (best effort).
-        if hasTMDBKey, !b.title.isEmpty,
-           let results = try? await TMDB.search(b.title, key: tmdbKey),
-           let best = rankForShow(results, title: b.title, showDate: b.date).first,
-           let d = try? await TMDB.details(best.id, key: tmdbKey) {
-            update(b.id) { x in
-                x.tmdbID = d.id
-                x.title = d.title
-                x.runtime = d.runtime
-                x.certification = d.certification
-                x.genres = d.genres.prefix(2).map(\.name).joined(separator: ", ")
-                x.releaseYear = String((d.releaseDate ?? "").prefix(4))
-                x.posterPath = d.posterPath
-            }
-            if let path = d.posterPath, let image = try? await TMDB.downloadPoster(path) {
-                PosterStore.save(image, id: d.id)
-            }
-            save()
-        }
-        let saved = bookings.first { $0.id == b.id } ?? b
-        let s = settings
-        Task { await Reminders.schedule(saved, settings: s) }
-        return (saved, true)
+        await lookUpMovie(for: b.id)       // poster, age rating, runtime and genres (best effort)
+        save()
+        // The app may be suspended as soon as the shortcut ends, so set the reminders now.
+        reminderTask?.cancel()
+        await Reminders.sync(reminderPlan)
+        return (bookings.first { $0.id == b.id } ?? b, true)
     }
 
+    /// The same e-ticket: same link, or same booking number, day and cinema (numbers repeat between cinemas).
+    private static func isSameTicket(_ old: Booking, _ new: Booking, link: URL) -> Bool {
+        if !old.sourceLink.isEmpty && old.sourceLink == link.absoluteString { return true }
+        return old.bookingNo == new.bookingNo && Calendar.current.isDate(old.date, inSameDayAs: new.date)
+            && old.cinema.lowercased() == new.cinema.lowercased()
+    }
+
+    /// Reads `receipt` and fills the booking. Returns the names of key details the receipt lacked.
+    @discardableResult
     func fillFromReceipt(source: String = "the receipt") -> [String] {
         let text = receipt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else {
@@ -363,8 +403,15 @@ final class AppModel {
         }
 
         var b = booking   // keeps style, language, heading and strip text
-        if (p.title ?? "") != b.title { b.clearMovie(); poster = nil; matches = [] }
+        // A film already matched (e.g. picked in Discover) stays when the receipt names the same film, or no film.
+        func norm(_ s: String) -> String { s.lowercased().filter { $0.isLetter || $0.isNumber } }
+        if b.tmdbID != nil, p.title == nil || norm(p.title ?? "") == norm(b.title) {
+            p.title = b.title
+        } else if (p.title ?? "") != b.title {
+            b.clearMovie(); poster = nil; matches = []
+        }
         Self.apply(p, to: &b)
+        b.forgetOldSeats()
         booking = b
 
         var missing: [String] = []
@@ -401,6 +448,7 @@ final class AppModel {
     /// (poster, rating, runtime). Other results stay in `matches` so the user can switch.
     @MainActor
     func findMovie(_ query: String? = nil) async {
+        let id = currentID       // the user may open another booking while this runs
         let title = (query ?? booking.title).trimmingCharacters(in: .whitespaces)
         guard hasTMDBKey, !title.isEmpty else { return }
         tmdbBusy = true
@@ -408,18 +456,72 @@ final class AppModel {
         defer { tmdbBusy = false }
         do {
             let results = try await TMDB.search(title, key: tmdbKey)
-            let ranked = Array(rankForShow(results, title: title).prefix(6))
+            let date = bookings.first { $0.id == id }?.date ?? Date()
+            let ranked = Array(rankForShow(results, title: title, showDate: date).prefix(6))
             guard let best = ranked.first else {
-                matches = []
-                tmdbMessage = TMDB.Failure.notFound.localizedDescription
+                if currentID == id {
+                    matches = []
+                    tmdbMessage = TMDB.Failure.notFound.localizedDescription
+                }
                 return
             }
-            await useMovie(best)
-            matches = Array(ranked.dropFirst())   // alternatives for "Change movie"
+            await useMovie(best, for: id)
+            if currentID == id { matches = Array(ranked.dropFirst()) }   // alternatives for "Change movie"
         } catch {
+            guard currentID == id else { return }
             matches = []
             tmdbMessage = error.localizedDescription
         }
+    }
+
+    private static func apply(_ d: TMDB.Details, to b: inout Booking) {
+        b.tmdbID = d.id
+        b.title = d.title
+        b.runtime = d.runtime.flatMap { $0 > 0 ? $0 : nil }     // TMDB uses 0 for "not known yet"
+        b.certification = d.certification
+        b.genres = d.genres.prefix(2).map(\.name).joined(separator: ", ")
+        b.releaseYear = String((d.releaseDate ?? "").prefix(4))
+        b.posterPath = d.posterPath
+        b.movieLookupPending = false
+    }
+
+    /// Downloads a poster that isn't on the phone yet. False if it couldn't be fetched.
+    @MainActor @discardableResult
+    private func fetchPoster(_ path: String?, id: Int) async -> Bool {
+        guard let path, !path.isEmpty, !PosterStore.has(id) else { return true }
+        guard let image = try? await TMDB.downloadPoster(path) else { return false }
+        PosterStore.save(image, id: id)
+        posterRevision += 1
+        return true
+    }
+
+    /// Finds the film for one saved booking in the background. Stays pending if TMDB can't be reached.
+    @MainActor
+    private func lookUpMovie(for id: UUID) async {
+        guard hasTMDBKey, let b = bookings.first(where: { $0.id == id }), !b.title.isEmpty,
+              let results = try? await TMDB.search(b.title, key: tmdbKey) else { return }
+        guard let best = rankForShow(results, title: b.title, showDate: b.date).first else {
+            update(id) { $0.movieLookupPending = false }      // TMDB doesn't have it
+            return
+        }
+        guard let d = try? await TMDB.details(best.id, key: tmdbKey) else { return }
+        await fetchPoster(d.posterPath, id: d.id)
+        update(id) { Self.apply(d, to: &$0) }
+    }
+
+    /// Fetches what's missing: posters (after restoring a backup, or when offline before) and
+    /// films for bookings imported while TMDB couldn't be reached.
+    @MainActor
+    func fetchMissingMovieInfo() async {
+        guard !healing, unlockStorage() else { return }
+        healing = true
+        defer { healing = false }
+        var tried = Set<Int>()
+        for b in savedBookings {
+            if let id = b.tmdbID, tried.insert(id).inserted { await fetchPoster(b.posterPath, id: id) }
+        }
+        for b in savedBookings where b.movieLookupPending { await lookUpMovie(for: b.id) }
+        if poster == nil { poster = PosterStore.load(booking.tmdbID) }
     }
 
     /// Best first: same title as the receipt, released close to the show date (the one in cinemas),
@@ -445,35 +547,24 @@ final class AppModel {
         }.map(\.element)
     }
 
-    /// Uses a TMDB movie for this booking: official title, runtime, rating, genres and poster.
+    /// Uses a TMDB movie for a booking (the open one by default): official title, runtime, rating, genres and poster.
     @MainActor
-    func useMovie(_ movie: TMDB.Movie) async {
+    func useMovie(_ movie: TMDB.Movie, for bookingID: UUID? = nil) async {
+        let id = bookingID ?? currentID
         tmdbBusy = true
-        tmdbMessage = "Getting details for \(movie.title)…"
+        if currentID == id { tmdbMessage = "Getting details for \(movie.title)…" }
         defer { tmdbBusy = false }
         do {
             let d = try await TMDB.details(movie.id, key: tmdbKey)
-            var b = booking
-            b.tmdbID = d.id
-            b.title = d.title
-            b.runtime = d.runtime
-            b.certification = d.certification
-            b.genres = d.genres.prefix(2).map(\.name).joined(separator: ", ")
-            b.releaseYear = String((d.releaseDate ?? "").prefix(4))
-            b.posterPath = d.posterPath
-            booking = b
+            let gotPoster = await fetchPoster(d.posterPath, id: d.id)
+            update(id) { Self.apply(d, to: &$0) }
+            guard currentID == id else { return }
+            poster = PosterStore.load(d.id)
             matches.removeAll { $0.id == movie.id }
-            tmdbMessage = ""
-            if let path = d.posterPath {
-                let image = try await TMDB.downloadPoster(path)
-                PosterStore.save(image, id: d.id)
-                poster = image
-            } else {
-                poster = nil
-            }
+            tmdbMessage = gotPoster ? "" : "Couldn’t download the poster. It’s tried again next time you open the app."
             status = "Matched \(d.title) on TMDB."
         } catch {
-            tmdbMessage = error.localizedDescription
+            if currentID == id { tmdbMessage = error.localizedDescription }
         }
     }
 

@@ -10,6 +10,7 @@ struct RootView: View {
     @Environment(\.colorScheme) private var systemScheme
     @State private var showSplash = true
     @State private var tab: AppTab = .create
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -35,6 +36,11 @@ struct RootView: View {
             .tint(Mono.text)
             .environment(\.systemColorScheme, systemScheme)
             .onChange(of: model.bookings) { _, _ in model.save() }
+            // Watched here, on the page that is always there, so changes made on any Settings page are kept.
+            .onChange(of: model.settings) { _, _ in model.saveSettings() }
+            .onChange(of: scenePhase, initial: true) { _, phase in
+                if phase == .active { Task { await model.fetchMissingMovieInfo() } }
+            }
             // A tapped "How was it?" reminder: go to My Tickets, which opens the page.
             .onChange(of: model.openNight, initial: true) { _, id in if id != nil { tab = .tickets } }
             .onChange(of: model.openFriend, initial: true) { _, id in if id != nil { tab = .friends } }
@@ -43,13 +49,23 @@ struct RootView: View {
                 SplashView()
                     .transition(.opacity)
                     .zIndex(1)
+                    .onTapGesture { hideSplash() }      // in a hurry: tap to skip
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint("Skips the loading screen")
             }
         }
         .task {
             // Loading screen stays for 3 seconds, then fades into Home.
             try? await Task.sleep(for: .seconds(SplashView.duration))
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) { showSplash = false }
+            hideSplash()
         }
+        // Opened from a notification: go straight to that page.
+        .onChange(of: model.openNight) { _, id in if id != nil { showSplash = false } }
+        .onChange(of: model.openFriend) { _, id in if id != nil { showSplash = false } }
+    }
+
+    private func hideSplash() {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.6)) { showSplash = false }
     }
 }
 
@@ -183,8 +199,9 @@ enum Mono {
     static let hairline = adaptive(light: UIColor(white: 0, alpha: 0.09), dark: UIColor(white: 1, alpha: 0.12))
     static let strongLine = adaptive(light: UIColor(white: 0, alpha: 0.35), dark: UIColor(white: 1, alpha: 0.35))
     static let text = adaptive(light: UIColor.black, dark: UIColor.white)
-    static let secondary = adaptive(light: UIColor(white: 0, alpha: 0.6), dark: UIColor(white: 1, alpha: 0.6))
-    static let tertiary = adaptive(light: UIColor(white: 0, alpha: 0.4), dark: UIColor(white: 1, alpha: 0.35))
+    static let secondary = adaptive(light: UIColor(white: 0, alpha: 0.68), dark: UIColor(white: 1, alpha: 0.7))
+    /// Small print. Still dark enough to read: at least 4.5:1 against the page and cards.
+    static let tertiary = adaptive(light: UIColor(white: 0, alpha: 0.58), dark: UIColor(white: 1, alpha: 0.54))
     /// Solid fill for primary buttons/tags (black in Light, white in Dark) and the text on it.
     static let inverse = text
     static let inverseText = background
@@ -227,6 +244,7 @@ struct HomeView: View {
     @State private var path: [TicketStyle] = []
     @State private var shape: TicketShape = .horizontal
     @State private var expanded: TicketStyle?
+    @State private var appeared = false
 
     /// Expand/collapse: quick but soft, no bounce. Tab switch: a short cross-fade.
     private var expandAnimation: Animation? { reduceMotion ? nil : .spring(response: 0.42, dampingFraction: 0.88) }
@@ -292,7 +310,11 @@ struct HomeView: View {
             .navigationTitle("Ticket Maker")
             .navigationDestination(for: TicketStyle.self) { _ in EditorView().modifier(StandardAppearance()) }
             .onChange(of: shape) { _, _ in expanded = nil }
-            .onAppear { shape = model.settings.defaultStyle.isPortrait ? .vertical : .horizontal }
+            .onAppear {
+                guard !appeared else { return }     // coming back keeps the tab you were on
+                appeared = true
+                shape = model.settings.defaultStyle.isPortrait ? .vertical : .horizontal
+            }
             .modifier(MonoPage(title: "Ticket Maker"))
         }
     }

@@ -210,7 +210,7 @@ struct MyTicketsView: View {
             Button(role: .destructive) { askDelete(group) } label: { Label("Delete", systemImage: "trash") }
                 .tint(.red)
             if group.count == 1 {
-                Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                Button { duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
                     .tint(.gray)
             }
         }
@@ -218,7 +218,7 @@ struct MyTicketsView: View {
             Button { open(group) } label: { Label("Movie night", systemImage: "popcorn") }
             if group.count == 1 {
                 Button { model.select(b.id); path.append(b.id) } label: { Label("Edit tickets", systemImage: "ticket") }
-                Button { model.duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
+                Button { duplicate(b.id) } label: { Label("Duplicate", systemImage: "plus.square.on.square") }
             } else {
                 ForEach(group) { one in
                     Button { model.select(one.id); path.append(one.id) } label: { Label("Edit \(seatsLabel([one]))", systemImage: "ticket") }
@@ -233,6 +233,11 @@ struct MyTicketsView: View {
     /// Every show opens its Movie night page; several bookings for it share the page.
     private func open(_ group: [Booking]) {
         path.append(NightRoute(id: group[0].id))
+    }
+
+    /// Opens the copy in the editor, to change the date and add seats.
+    private func duplicate(_ id: UUID) {
+        if let copy = model.duplicate(id) { path.append(copy) }
     }
 
     private func askDelete(_ group: [Booking]) {
@@ -290,6 +295,7 @@ struct MyTicketsView: View {
 /// Small poster for lists: the saved TMDB poster, else a ticket icon in the booking's colour.
 struct PosterThumb: View {
     let booking: Booking
+    @Environment(AppModel.self) private var model
     @State private var image: UIImage?
 
     var body: some View {
@@ -305,20 +311,9 @@ struct PosterThumb: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 6))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Mono.hairline, lineWidth: 1))
-        .task(id: booking.tmdbID) { image = PosterStore.load(booking.tmdbID) }
+        // Again when the film changes or a poster has just been downloaded.
+        .task(id: [booking.tmdbID ?? 0, model.posterRevision]) { image = PosterStore.load(booking.tmdbID) }
         .accessibilityHidden(true)
-    }
-}
-
-extension Booking {
-    /// Same film, same show time, same cinema and hall — e.g. two receipts for one movie night.
-    func sameShow(as other: Booking) -> Bool {
-        func norm(_ s: String) -> String { s.trimmingCharacters(in: .whitespaces).lowercased() }
-        return !norm(title).isEmpty && norm(title) == norm(other.title)
-            && norm(cinema) == norm(other.cinema) && norm(hall) == norm(other.hall)
-            && hasTime == other.hasTime
-            && (hasTime ? abs(date.timeIntervalSince(other.date)) < 60
-                        : Calendar.current.isDate(date, inSameDayAs: other.date))
     }
 }
 

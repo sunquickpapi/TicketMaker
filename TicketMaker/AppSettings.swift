@@ -28,9 +28,9 @@ struct AppSettings: Codable, Equatable {
         if let data = try? JSONEncoder().encode(self) { UserDefaults.standard.set(data, forKey: AppSettings.key) }
     }
 
-    /// A fresh, empty booking with these defaults applied.
     func defaultPalette(for style: TicketStyle) -> Int { stylePalettes[style.rawValue] ?? 0 }
 
+    /// A fresh, empty booking with these defaults applied.
     func newBooking(style: TicketStyle? = nil) -> Booking {
         var b = Booking()
         b.style = style ?? defaultStyle
@@ -77,43 +77,26 @@ enum Reminders {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
     }
 
-    /// Replaces any reminders for this booking with fresh ones.
-    static func schedule(_ b: Booking, settings: AppSettings) async {
-        let center = UNUserNotificationCenter.current()
-        let ids = ["\(b.id.uuidString)-day", "\(b.id.uuidString)-hour"]
-        center.removePendingNotificationRequests(withIdentifiers: ids + [RateReminder.id(b)])
-        guard settings.remindersOn, !b.isDraft, b.isSaved, RateReminder.time(b) > Date() else { return }
-        let status = await center.notificationSettings().authorizationStatus
-        guard status == .authorized || status == .provisional else { return }
-
-        let title = b.title.isEmpty ? "Movie night" : b.title
-        let seats = b.seatList.map(\.code).filter { !$0.isEmpty }.joined(separator: ", ")
-        let detail = [b.hasTime ? b.formatted("h:mm a") : "", b.cinema, b.hall.isEmpty ? "" : "Hall \(b.hallNumber)",
-                      seats.isEmpty ? "" : "Seats \(seats)"].filter { !$0.isEmpty }.joined(separator: " · ")
-
-        var plan: [(id: String, at: Date, title: String)] = []
-        if settings.remindDayBefore { plan.append((ids[0], b.date.addingTimeInterval(-24 * 3600), "🎬 \(title) is tomorrow")) }
-        if settings.remindHourBefore && b.hasTime { plan.append((ids[1], b.date.addingTimeInterval(-3600), "🍿 \(title) starts in 1 hour")) }
-
-        if settings.remindRate && RateReminder.time(b) > Date() {
-            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: RateReminder.time(b))
-            try? await center.add(UNNotificationRequest(identifier: RateReminder.id(b), content: RateReminder.content(b),
-                                                        trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
-        }
-
-        for p in plan where p.at > Date() {
-            let content = UNMutableNotificationContent()
-            content.title = p.title
-            content.body = detail
-            content.sound = .default
-            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: p.at)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-            try? await center.add(UNNotificationRequest(identifier: p.id, content: content, trigger: trigger))
-        }
+    static func status() async -> UNAuthorizationStatus {
+        await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
-    static func cancel(_ b: Booking) {
-        UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: ["\(b.id.uuidString)-day", "\(b.id.uuidString)-hour", RateReminder.id(b)])
+    /// Makes the pending notifications match `plan`: old ones go, new and changed ones are added.
+    static func sync(_ plan: [PlannedReminder]) async {
+        let center = UNUserNotificationCenter.current()
+        let wanted = Set(plan.map(\.id))
+        let stale = await center.pendingNotificationRequests().map(\.identifier).filter { !wanted.contains($0) }
+        center.removePendingNotificationRequests(withIdentifiers: stale)
+        for p in plan {
+            if Task.isCancelled { return }
+            let content = UNMutableNotificationContent()
+            content.title = p.title
+            content.body = p.body
+            content.sound = .default
+            content.userInfo = p.info
+            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: p.at)
+            try? await center.add(UNNotificationRequest(identifier: p.id, content: content,
+                                                        trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+        }
     }
 }

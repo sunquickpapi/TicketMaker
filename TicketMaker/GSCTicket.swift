@@ -10,7 +10,7 @@ import AppIntents
 
 enum GSCTicket {
     enum ImportError: Error, LocalizedError, CustomLocalizedStringResourceConvertible {
-        case noLink, notGSC, download, noDetails
+        case noLink, notGSC, download, noDetails, locked
 
         var errorDescription: String? {
             switch self {
@@ -18,6 +18,7 @@ enum GSCTicket {
             case .notGSC: "That link isn’t a GSC ticket page."
             case .download: "Couldn’t open the GSC ticket page. Check your internet connection and try again."
             case .noDetails: "The GSC ticket page didn’t have any booking details. The link may have expired."
+            case .locked: "Unlock your iPhone once, then run this again."
             }
         }
 
@@ -127,10 +128,18 @@ struct ImportGSCTicketIntent: AppIntent {
         guard !links.isEmpty else { throw GSCTicket.ImportError.noLink }
 
         var lines: [String] = []
+        var failure: Error?
         for url in links {
-            let (b, isNew) = try await AppModel.shared.importGSCTicket(from: url)
+            // One bad link doesn't stop the others.
+            let imported: (Booking, isNew: Bool)
+            do { imported = try await AppModel.shared.importGSCTicket(from: url) } catch { failure = error; continue }
+            let (b, isNew) = imported
             let when = b.formatted(b.hasTime ? "EEE d MMM, h:mm a" : "EEE d MMM")
             lines.append(isNew ? "Added \(b.displayTitle) · \(when) to My Tickets." : "\(b.displayTitle) · \(when) is already in My Tickets.")
+        }
+        if let failure {
+            if lines.isEmpty { throw failure }
+            lines.append("One ticket couldn’t be added: \(failure.localizedDescription)")
         }
         if lines.contains(where: { $0.hasPrefix("Added") }) { lines.append("Open Ticket Maker to add who’s coming.") }
         return .result(dialog: IntentDialog(stringLiteral: lines.joined(separator: "\n")))

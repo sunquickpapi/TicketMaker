@@ -1,8 +1,8 @@
 import UIKit
 import SwiftUI
 import MapKit
-import UniformTypeIdentifiers
 import UserNotifications
+import UniformTypeIdentifiers
 
 // The pages behind each Settings row. They share the mono look: inset list, card rows,
 // short one-line footers.
@@ -175,7 +175,7 @@ struct RemindersPage: View {
                 } header: {
                     Text("After the film")
                 } footer: {
-                    Text("30 minutes after the film ends, to rate it and add a photo.")
+                    Text("30 minutes after the film ends, or 10 am if that’s during the night.")
                 }
                 .listRowBackground(Mono.card)
 
@@ -200,6 +200,10 @@ struct RemindersPage: View {
         }
         .toggleStyle(SwitchToggleStyle(tint: .green))
         .settingsPage("Reminders")
+        .task {
+            let status = await Reminders.status()
+            denied = model.settings.remindersOn && status == .denied
+        }
         .animation(.default, value: model.settings.remindersOn)
     }
 
@@ -210,8 +214,7 @@ struct RemindersPage: View {
             denied = !allowed
             model.settings.remindersOn = allowed
         } else {
-            model.settings.remindersOn = false
-            for b in model.savedBookings { Reminders.cancel(b) }
+            model.settings.remindersOn = false      // saving the setting also removes the pending reminders
         }
     }
 }
@@ -424,7 +427,6 @@ extension AppModel {
     @MainActor
     func restore(_ backup: TicketMakerBackup) {
         for (name, data) in backup.photos { NightPhotos.write(data, name: name) }
-        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
         bookings = backup.bookings
         if let first = bookings.first { select(first.id) } else { startNew() }
         settings = backup.settings
@@ -435,7 +437,8 @@ extension AppModel {
         FriendProfileStore.save(friendProfiles)
         CinemaPlaces.replaceAll(backup.cinemas)
         save()
-        saveSettings()   // schedules the restored reminders
+        saveSettings()   // also sets the restored reminders
+        Task { await fetchMissingMovieInfo() }      // posters aren't in the file; download them again
     }
 }
 

@@ -37,14 +37,8 @@ extension Booking {
         return m
     }
 
-    /// The film is over (runtime + trailers), or it's already in the Diary.
-    var showHasEnded: Bool {
-        if isPast { return true }
-        let cal = Calendar.current
-        let end = hasTime ? date.addingTimeInterval(duration)
-                          : (cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: date)) ?? date)
-        return Date() >= end
-    }
+    /// The film is over: the page asks "How was it?" and the show is in the Diary.
+    var showHasEnded: Bool { isPast }
 
     /// "Starts in 2h 15m" on the day, "Showing now" during the film, else "Tomorrow" / "In 3 days".
     func liveCountdown(_ now: Date) -> String {
@@ -119,6 +113,7 @@ struct MovieNightView: View {
 
     var body: some View {
         let group = group
+        let filmID = group.compactMap(\.tmdbID).first
         Group {
             if group.isEmpty {
                 ContentUnavailableView("This movie night was deleted", systemImage: "trash")
@@ -140,9 +135,9 @@ struct MovieNightView: View {
             guard !loaded, !group.isEmpty else { return }
             let m = Booking.merged(group)
             note = m.diaryNote
-            poster = PosterStore.load(m.tmdbID)
             loaded = true
         }
+        .task(id: [filmID ?? 0, model.posterRevision]) { poster = PosterStore.load(filmID) }
         .onChange(of: note) { _, value in
             guard loaded else { return }
             model.updateShow(id) { $0.diaryNote = value }

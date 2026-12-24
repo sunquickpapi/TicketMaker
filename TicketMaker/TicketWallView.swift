@@ -101,6 +101,7 @@ struct TicketWallView: View {
 struct WallCard: View {
     let group: [Booking]
     let hideNames: Bool
+    @Environment(AppModel.self) private var model
     @State private var poster: UIImage?
     @State private var photo: UIImage?
 
@@ -165,7 +166,7 @@ struct WallCard: View {
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
-        .task(id: group[0].tmdbID) { poster = PosterStore.load(group[0].tmdbID) }
+        .task(id: [group[0].tmdbID ?? 0, model.posterRevision]) { poster = PosterStore.load(group[0].tmdbID) }
         .task(id: group.flatMap(\.photos).first) { photo = group.flatMap(\.photos).first.flatMap(NightPhotos.load) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(booking.displayTitle), \(booking.formatted("d MMMM yyyy")), \(tickets.count == 1 ? "1 ticket" : "\(tickets.count) tickets")")
