@@ -18,6 +18,9 @@ struct EditorView: View {
     @State private var photosDenied = false
     @State private var confirmReset = false
     @State private var confirmLeave = false
+    @State private var alreadySaved: Booking?
+    @State private var question: SessionQuestion?
+    @State private var leaveAfterSaving = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -47,11 +50,33 @@ struct EditorView: View {
             // Not saved yet: Back asks first, so a scanned receipt is never lost by accident.
             .navigationBarBackButtonHidden(model.bookingNeedsSave)
             .confirmationDialog("Save this booking to My Tickets?", isPresented: $confirmLeave, titleVisibility: .visible) {
-                Button("Save to My Tickets") { model.saveToMyTickets(); dismiss() }
+                Button("Save to My Tickets") { save(thenLeave: true) }
                 Button("Discard", role: .destructive) { model.delete(model.currentID); dismiss() }
                 Button("Keep editing", role: .cancel) {}
             } message: {
                 Text("It isn’t in My Tickets yet.")
+            }
+            .alert("Already in My Tickets", isPresented: Binding(get: { alreadySaved != nil }, set: { if !$0 { alreadySaved = nil } }),
+                   presenting: alreadySaved) { old in
+                Button("Open the saved ticket") {
+                    model.delete(model.currentID)       // this copy was never saved
+                    model.select(old.id)
+                }
+                Button("Keep editing", role: .cancel) {}
+            } message: { old in
+                Text("\(old.displayTitle) on \(old.formatted("EEE d MMM")) has the same booking ID or seats, so it won’t be added twice.")
+            }
+            .alert("Same session?", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }),
+                   presenting: question) { q in
+                Button("Same session") {
+                    model.joinSessions(q)
+                    model.status = "Joined with the ticket you already had."
+                    if leaveAfterSaving { dismiss() }
+                }
+                Button("Separate session") { finishSaving() }
+                Button("Keep editing", role: .cancel) {}
+            } message: { q in
+                Text(q.message)
             }
             .toolbar {
                 if model.bookingNeedsSave {
@@ -588,6 +613,23 @@ struct EditorView: View {
 
     // MARK: Actions
 
+    /// Save to My Tickets, unless it's there already. Another session of the same film is asked about first.
+    private func save(thenLeave: Bool) {
+        leaveAfterSaving = thenLeave
+        let old = model.savedTicket(sameAs: model.booking)
+        let other = old == nil ? model.otherSession(of: model.booking) : nil
+        guard old != nil || other != nil else { return finishSaving() }
+        Task {
+            if thenLeave { try? await Task.sleep(for: .milliseconds(400)) }      // the Save/Discard question closes first
+            if let old { alreadySaved = old } else if let other { question = SessionQuestion(new: model.booking, old: other) }
+        }
+    }
+
+    private func finishSaving() {
+        model.saveToMyTickets()
+        if leaveAfterSaving { dismiss() }
+    }
+
     private var actionBar: some View {
         let count = model.booking.seatList.count
         return HStack(spacing: 8) {
@@ -599,7 +641,7 @@ struct EditorView: View {
                 .buttonStyle(.borderedProminent)
                 .accessibilityLabel(count > 1 ? "Save \(count) tickets to Photos" : "Save ticket to Photos")
             } else {
-                Button { model.saveToMyTickets() } label: {
+                Button { save(thenLeave: false) } label: {
                     Label("Save to My Tickets", systemImage: "checkmark")
                         .frame(maxWidth: .infinity)
                 }

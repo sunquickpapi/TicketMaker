@@ -44,6 +44,8 @@ final class AppModel {
     /// Shown once when something from the Share button couldn't be added.
     var shareProblem = ""
     @ObservationIgnored private var importingShared = false
+    /// Goes up when Home's "Same session?" row is tapped, to ask again.
+    var askSessionAgain = 0
     /// Set by Home's "Diary" link: My Tickets opens on the Diary.
     var openDiary = false
     /// Set when a movie-night anniversary reminder is tapped; Friends opens that friend.
@@ -266,6 +268,9 @@ final class AppModel {
         copy.bookingNo = Booking.randomNumber()
         copy.importedFrom = ""
         copy.sourceLink = ""
+        copy.joinedNumbers = []
+        copy.joinedLinks = []
+        copy.sameFilmAs = nil
         copy.needsGuests = false
         copy.isSaved = false
         bookings.removeAll { $0.isDraft || !$0.isSaved }
@@ -413,7 +418,7 @@ final class AppModel {
 
         var b = settings.newBooking()
         Self.apply(p, to: &b)
-        if let old = savedBookings.first(where: { Self.isSameTicket($0, b, link: link) }) { return (old, false) }
+        if let old = savedTicket(sameAs: b, link: link?.absoluteString ?? "") { return (old, false) }
         b.isSaved = true
         b.needsGuests = !p.seats.isEmpty   // ask "Who's coming?" the first time it's opened
         b.importedFrom = source
@@ -423,22 +428,12 @@ final class AppModel {
         save()
 
         await lookUpMovie(for: b.id)       // poster, age rating, runtime and genres (best effort)
+        askAboutSession(b.id)              // the same film twice: ask when the app is open
         save()
         // The app may be suspended as soon as the shortcut ends, so set the reminders now.
         reminderTask?.cancel()
         await Reminders.sync(reminderPlan)
         return (bookings.first { $0.id == b.id } ?? b, true)
-    }
-
-    /// The same e-ticket: same link, same booking number, day and cinema (numbers repeat between cinemas), or same seats at the same show.
-    private static func isSameTicket(_ old: Booking, _ new: Booking, link: URL?) -> Bool {
-        if !old.sourceLink.isEmpty && old.sourceLink == link?.absoluteString { return true }
-        guard old.cinema.lowercased() == new.cinema.lowercased() else { return false }
-        if old.bookingNo == new.bookingNo && Calendar.current.isDate(old.date, inSameDayAs: new.date) { return true }
-        // A receipt without a number: the same seats at the same time can't be sold twice.
-        let seats = Set(new.seatList.map { $0.code.uppercased() }.filter { !$0.isEmpty })
-        return !seats.isEmpty && old.hasTime && new.hasTime && abs(old.date.timeIntervalSince(new.date)) < 60
-            && Set(old.seatList.map { $0.code.uppercased() }) == seats
     }
 
     /// Reads `receipt` and fills the booking. Returns the names of key details the receipt lacked.
@@ -578,7 +573,11 @@ final class AppModel {
         for b in savedBookings {
             if let id = b.tmdbID, tried.insert(id).inserted { await fetchPoster(b.posterPath, id: id) }
         }
-        for b in savedBookings where b.movieLookupPending { await lookUpMovie(for: b.id) }
+        for b in savedBookings where b.movieLookupPending {
+            await lookUpMovie(for: b.id)
+            // Only now is the real title known, so it may turn out to be a film that's already there.
+            if bookings.first(where: { $0.id == b.id })?.movieLookupPending == false { askAboutSession(b.id) }
+        }
         if poster == nil { poster = PosterStore.load(booking.tmdbID) }
     }
 

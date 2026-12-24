@@ -186,6 +186,10 @@ struct HomePage: View {
             list.append(HomeTask(id: "draft", icon: "ticket", title: "Finish your ticket",
                                  detail: b.title.isEmpty ? "Not saved yet" : "\(b.title) isn’t saved yet") { tab = .create })
         }
+        if let q = model.sessionQuestion, let b = model.bookings.first(where: { $0.id == q.newID }) {
+            list.append(HomeTask(id: "session-\(q.newID)", icon: "square.on.square", title: "Same session?",
+                                 detail: "You have two tickets for \(b.displayTitle)") { model.askSessionAgain += 1 })
+        }
         for group in model.upcomingSessions.filter({ $0.contains(where: \.needsGuests) }).prefix(2) {
             let b = group[0]
             list.append(HomeTask(id: "names-\(b.id)", icon: "person.badge.plus", title: "Who’s coming?",

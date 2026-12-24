@@ -87,6 +87,9 @@ enum Reminders {
         content.title = isNew ? "🎟️ \(b.displayTitle) added" : "\(b.displayTitle) is already in My Tickets"
         let place = [when, b.cinema].filter { !$0.isEmpty }.joined(separator: " · ")
         content.body = isNew && b.needsGuests && !b.isPast ? place + ". Tap to add who’s coming." : place + "."
+        if isNew, b.sameFilmAs != nil {
+            content.body = place + ". You already have this film. Tap to say if it’s the same session."
+        }
         content.sound = .default
         content.userInfo = ["night": b.id.uuidString]
         try? await UNUserNotificationCenter.current().add(

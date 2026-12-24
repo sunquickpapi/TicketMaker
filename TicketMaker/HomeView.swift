@@ -11,6 +11,7 @@ struct RootView: View {
     @State private var showSplash = true
     @State private var tab: AppTab = .home
     @State private var homeResets = 0
+    @State private var question: SessionQuestion?
     @State private var bar = TabBarState.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -58,6 +59,22 @@ struct RootView: View {
             } message: {
                 Text(model.shareProblem)
             }
+            // An imported ticket for a film that's already there: same session, or a separate one?
+            .task(id: QuestionKey(question: model.sessionQuestion, ready: !showSplash, again: model.askSessionAgain)) {
+                question = nil
+                guard !showSplash, let next = model.sessionQuestion else { return }
+                try? await Task.sleep(for: .milliseconds(700))      // after pages have opened or closed
+                if !Task.isCancelled { question = next }
+            }
+            .alert("Same session?", isPresented: Binding(get: { question != nil }, set: { if !$0 { question = nil } }), presenting: question) { q in
+                Button("Same session") {
+                    model.joinSessions(q)
+                    model.openNight = q.oldID
+                }
+                Button("Separate session") { model.keepSeparate(q) }
+            } message: { q in
+                Text(q.message)
+            }
             // A tapped "How was it?" reminder: go to My Tickets, which opens the page.
             .onChange(of: model.openNight, initial: true) { _, id in if id != nil { tab = .tickets } }
             .onChange(of: model.openFriend, initial: true) { _, id in if id != nil { tab = .friends } }
@@ -92,6 +109,12 @@ struct RootView: View {
         // Opened from a notification: go straight to that page.
         .onChange(of: model.openNight) { _, id in if id != nil { showSplash = false } }
         .onChange(of: model.openFriend) { _, id in if id != nil { showSplash = false } }
+    }
+
+    private struct QuestionKey: Equatable {
+        let question: SessionQuestion?
+        let ready: Bool
+        let again: Int
     }
 
     /// The app always reopens on Home. The one exception is a ticket you're still filling in, so you can

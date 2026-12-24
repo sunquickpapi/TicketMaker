@@ -224,6 +224,13 @@ struct Booking: Codable, Equatable, Identifiable {
     /// Imported while TMDB couldn't be reached: look the film up again later.
     var movieLookupPending = false
 
+    /// Imported while another session of the same film was saved: that booking's id, until the user has said
+    /// whether it's the same session (see SameTicket).
+    var sameFilmAs: UUID?
+    /// Booking IDs and ticket links of receipts that were joined into this one.
+    var joinedNumbers: [String] = []
+    var joinedLinks: [String] = []
+
     /// Calendar length: runtime + 15 min of trailers, or 2½ hours if unknown.
     var duration: TimeInterval {
         let minutes = runtime.flatMap { $0 > 0 ? $0 : nil } ?? 135      // older bookings may hold TMDB's 0 = unknown
@@ -458,6 +465,8 @@ extension Booking {
         photos = v(.photos, [String]()); invitees = v(.invitees, [String]())
         palette = v(.palette, 0)
         movieLookupPending = v(.movieLookupPending, false)
+        sameFilmAs = v(.sameFilmAs, nil)
+        joinedNumbers = v(.joinedNumbers, [String]()); joinedLinks = v(.joinedLinks, [String]())
     }
 }
 
