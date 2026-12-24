@@ -6,20 +6,89 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		A1B2C3D4E5F6071829304B01 /* TicketMakerShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F6071829304B02 /* TicketMakerShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A1B2C3D4E5F6071829304B03 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1B2C3D4E5F6071829304A09 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A1B2C3D4E5F6071829304B04;
+			remoteInfo = TicketMakerShare;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A1B2C3D4E5F6071829304B05 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				A1B2C3D4E5F6071829304B01 /* TicketMakerShare.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		A1B2C3D4E5F6071829304A01 /* TicketMaker.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TicketMaker.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A1B2C3D4E5F6071829304B02 /* TicketMakerShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = TicketMakerShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		A1B2C3D4E5F6071829304B06 /* Exceptions for "TicketMaker" folder in "TicketMakerShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CinemaEmail.swift,
+				GSCLink.swift,
+				Models.swift,
+				ReceiptParser.swift,
+				SharedInbox.swift,
+				TextRecognizer.swift,
+			);
+			target = A1B2C3D4E5F6071829304B04 /* TicketMakerShare */;
+		};
+		A1B2C3D4E5F6071829304B07 /* Exceptions for "TicketMakerShare" folder in "TicketMakerShare" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A1B2C3D4E5F6071829304B04 /* TicketMakerShare */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		A1B2C3D4E5F6071829304A02 /* TicketMaker */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A1B2C3D4E5F6071829304B06 /* Exceptions for "TicketMaker" folder in "TicketMakerShare" target */,
+			);
 			path = TicketMaker;
+			sourceTree = "<group>";
+		};
+		A1B2C3D4E5F6071829304B08 /* TicketMakerShare */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A1B2C3D4E5F6071829304B07 /* Exceptions for "TicketMakerShare" folder in "TicketMakerShare" target */,
+			);
+			path = TicketMakerShare;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A1B2C3D4E5F6071829304A03 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E5F6071829304B09 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -33,6 +102,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6071829304A02 /* TicketMaker */,
+				A1B2C3D4E5F6071829304B08 /* TicketMakerShare */,
 				A1B2C3D4E5F6071829304A05 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -41,6 +111,7 @@
 			isa = PBXGroup;
 			children = (
 				A1B2C3D4E5F6071829304A01 /* TicketMaker.app */,
+				A1B2C3D4E5F6071829304B02 /* TicketMakerShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -55,10 +126,12 @@
 				A1B2C3D4E5F6071829304A07 /* Sources */,
 				A1B2C3D4E5F6071829304A03 /* Frameworks */,
 				A1B2C3D4E5F6071829304A08 /* Resources */,
+				A1B2C3D4E5F6071829304B05 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A1B2C3D4E5F6071829304B0C /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				A1B2C3D4E5F6071829304A02 /* TicketMaker */,
@@ -69,6 +142,28 @@
 			productName = TicketMaker;
 			productReference = A1B2C3D4E5F6071829304A01 /* TicketMaker.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A1B2C3D4E5F6071829304B04 /* TicketMakerShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A1B2C3D4E5F6071829304B0D /* Build configuration list for PBXNativeTarget "TicketMakerShare" */;
+			buildPhases = (
+				A1B2C3D4E5F6071829304B0B /* Sources */,
+				A1B2C3D4E5F6071829304B09 /* Frameworks */,
+				A1B2C3D4E5F6071829304B0A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A1B2C3D4E5F6071829304B08 /* TicketMakerShare */,
+			);
+			name = TicketMakerShare;
+			packageProductDependencies = (
+			);
+			productName = TicketMakerShare;
+			productReference = A1B2C3D4E5F6071829304B02 /* TicketMakerShare.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -81,6 +176,9 @@
 				LastUpgradeCheck = 1600;
 				TargetAttributes = {
 					A1B2C3D4E5F6071829304A06 = {
+						CreatedOnToolsVersion = 16.0;
+					};
+					A1B2C3D4E5F6071829304B04 = {
 						CreatedOnToolsVersion = 16.0;
 					};
 				};
@@ -100,12 +198,20 @@
 			projectRoot = "";
 			targets = (
 				A1B2C3D4E5F6071829304A06 /* TicketMaker */,
+				A1B2C3D4E5F6071829304B04 /* TicketMakerShare */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
 		A1B2C3D4E5F6071829304A08 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1B2C3D4E5F6071829304B0A /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -122,7 +228,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A1B2C3D4E5F6071829304B0B /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A1B2C3D4E5F6071829304B0C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A1B2C3D4E5F6071829304B04 /* TicketMakerShare */;
+			targetProxy = A1B2C3D4E5F6071829304B03 /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A1B2C3D4E5F6071829304A0C /* Debug */ = {
@@ -189,6 +310,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = TicketMaker/TicketMaker.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 44L63F8AN2;
@@ -220,6 +342,7 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = TicketMaker/TicketMaker.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 44L63F8AN2;
@@ -246,6 +369,58 @@
 			};
 			name = Release;
 		};
+		A1B2C3D4E5F6071829304B0E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TicketMakerShare/TicketMakerShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44L63F8AN2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TicketMakerShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Ticket Maker";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = my.fvlnzm.TicketMaker.Share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A1B2C3D4E5F6071829304B0F /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = TicketMakerShare/TicketMakerShare.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 44L63F8AN2;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = TicketMakerShare/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Ticket Maker";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = my.fvlnzm.TicketMaker.Share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -263,6 +438,15 @@
 			buildConfigurations = (
 				A1B2C3D4E5F6071829304A0E /* Debug */,
 				A1B2C3D4E5F6071829304A0F /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4E5F6071829304B0D /* Build configuration list for PBXNativeTarget "TicketMakerShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E5F6071829304B0E /* Debug */,
+				A1B2C3D4E5F6071829304B0F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

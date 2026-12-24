@@ -25,8 +25,14 @@ final class AppModel {
     var found = ""
     var status = ""
 
+    /// The folder automatic backups go to, and how the last one went.
+    var autoBackup = AutoBackup.State.load()
+    @ObservationIgnored var backingUp = false
+
     // TMDB
-    var tmdbKey: String = KeyStore.read()
+    /// The user's own key, if they added one; it wins over the key that comes with the app.
+    var ownTMDBKey: String = KeyStore.read()
+    var tmdbKey: String { ownTMDBKey.isEmpty ? BundledKey.value : ownTMDBKey }
     var poster: UIImage?                 // poster of the current booking's movie
     var matches: [TMDB.Movie] = []       // other TMDB results for "Wrong movie?"
     var tmdbBusy = false
@@ -35,6 +41,11 @@ final class AppModel {
 
     /// Set when a "How was it?" reminder is tapped; My Tickets opens that Movie night page.
     var openNight: UUID?
+    /// Shown once when something from the Share button couldn't be added.
+    var shareProblem = ""
+    @ObservationIgnored private var importingShared = false
+    /// Set by Home's "Diary" link: My Tickets opens on the Diary.
+    var openDiary = false
     /// Set when a movie-night anniversary reminder is tapped; Friends opens that friend.
     var openFriend: String?
     /// Photo, emoji and phone per friend (Friends → Edit).
@@ -50,7 +61,7 @@ final class AppModel {
     @ObservationIgnored private var healing = false
     /// The saved files couldn't be read yet (iPhone not unlocked since a restart). Nothing is
     /// written until they could, so an empty list never replaces the user's tickets.
-    @ObservationIgnored private var storageLocked = false
+    @ObservationIgnored private(set) var storageLocked = false
 
     /// The booking being edited. Reading/writing it goes straight to `bookings`.
     var booking: Booking {
@@ -125,7 +136,7 @@ final class AppModel {
         settings = AppSettings.load()
         watchlist = WatchlistStore.load()
         friendProfiles = FriendProfileStore.load()
-        tmdbKey = KeyStore.read()
+        ownTMDBKey = KeyStore.read()
         let mine = bookings.filter { !$0.isDraft }          // anything started in the meantime
         bookings = mine + saved.filter { b in !b.isDraft && !mine.contains { $0.id == b.id } }
         if bookings.isEmpty { bookings = [settings.newBooking()] }
@@ -352,7 +363,49 @@ final class AppModel {
     @MainActor
     func importGSCTicket(from url: URL) async throws -> (Booking, isNew: Bool) {
         guard unlockStorage() else { throw GSCTicket.ImportError.locked }
-        let text = try await GSCTicket.receiptText(from: url)
+        return try await importTicket(try await GSCTicket.receiptText(from: url), source: "GSC e-ticket", link: url)
+    }
+
+    /// Shortcuts: the same for any other cinema's email, which holds the details itself.
+    @MainActor
+    func importEmail(_ found: CinemaEmail.Found) async throws -> (Booking, isNew: Bool) {
+        guard unlockStorage() else { throw GSCTicket.ImportError.locked }
+        return try await importTicket(found.text, source: found.source, link: nil)
+    }
+
+    /// Adds what the Share button left (see SharedInbox) and opens the newest of them.
+    @MainActor
+    func importShared() async {
+        guard !importingShared, unlockStorage() else { return }
+        importingShared = true
+        defer { importingShared = false }
+        var newest: UUID?
+        for item in SharedInbox.waiting() {
+            do {
+                let added: (Booking, isNew: Bool)
+                if let url = URL(string: item.link), !item.link.isEmpty {
+                    added = try await importGSCTicket(from: url)
+                } else {
+                    added = try await importEmail(CinemaEmail.Found(text: item.text, source: item.source))
+                }
+                SharedInbox.remove(item)
+                newest = added.0.id
+            } catch GSCTicket.ImportError.download where item.tries < 5 {
+                // Probably offline: try again next time, and say so once.
+                var again = item
+                again.tries += 1
+                try? SharedInbox.save(again)
+                if item.tries == 0 { shareProblem = "Couldn’t open the GSC ticket page. Ticket Maker will try again the next time you open it." }
+            } catch {
+                SharedInbox.remove(item)
+                shareProblem = error.localizedDescription
+            }
+        }
+        if let newest { openNight = newest }
+    }
+
+    @MainActor
+    private func importTicket(_ text: String, source: String, link: URL?) async throws -> (Booking, isNew: Bool) {
         var p = ReceiptParser.parse(text)
         var seen = Set<String>()
         p.seats = p.seats.filter { seen.insert($0.uppercased()).inserted }
@@ -360,11 +413,11 @@ final class AppModel {
 
         var b = settings.newBooking()
         Self.apply(p, to: &b)
-        if let old = savedBookings.first(where: { Self.isSameTicket($0, b, link: url) }) { return (old, false) }
+        if let old = savedBookings.first(where: { Self.isSameTicket($0, b, link: link) }) { return (old, false) }
         b.isSaved = true
         b.needsGuests = !p.seats.isEmpty   // ask "Who's coming?" the first time it's opened
-        b.importedFrom = "GSC e-ticket"
-        b.sourceLink = url.absoluteString
+        b.importedFrom = source
+        b.sourceLink = link?.absoluteString ?? ""
         b.movieLookupPending = !b.title.isEmpty
         bookings.append(b)
         save()
@@ -377,11 +430,15 @@ final class AppModel {
         return (bookings.first { $0.id == b.id } ?? b, true)
     }
 
-    /// The same e-ticket: same link, or same booking number, day and cinema (numbers repeat between cinemas).
-    private static func isSameTicket(_ old: Booking, _ new: Booking, link: URL) -> Bool {
-        if !old.sourceLink.isEmpty && old.sourceLink == link.absoluteString { return true }
-        return old.bookingNo == new.bookingNo && Calendar.current.isDate(old.date, inSameDayAs: new.date)
-            && old.cinema.lowercased() == new.cinema.lowercased()
+    /// The same e-ticket: same link, same booking number, day and cinema (numbers repeat between cinemas), or same seats at the same show.
+    private static func isSameTicket(_ old: Booking, _ new: Booking, link: URL?) -> Bool {
+        if !old.sourceLink.isEmpty && old.sourceLink == link?.absoluteString { return true }
+        guard old.cinema.lowercased() == new.cinema.lowercased() else { return false }
+        if old.bookingNo == new.bookingNo && Calendar.current.isDate(old.date, inSameDayAs: new.date) { return true }
+        // A receipt without a number: the same seats at the same time can't be sold twice.
+        let seats = Set(new.seatList.map { $0.code.uppercased() }.filter { !$0.isEmpty })
+        return !seats.isEmpty && old.hasTime && new.hasTime && abs(old.date.timeIntervalSince(new.date)) < 60
+            && Set(old.seatList.map { $0.code.uppercased() }) == seats
     }
 
     /// Reads `receipt` and fills the booking. Returns the names of key details the receipt lacked.
@@ -393,7 +450,8 @@ final class AppModel {
             return []
         }
         filledReceipt = receipt
-        var p = ReceiptParser.parse(text)
+        // Text copied from a TGV, Mega Cineplex or MBO email has its own layout.
+        var p = ReceiptParser.parse(CinemaEmail.readSpecialLayout(text)?.text ?? text)
         var seenSeats = Set<String>()
         p.seats = p.seats.filter { seenSeats.insert($0.uppercased()).inserted }   // "F10, F10" → "F10"
         let got = p.foundNames
@@ -441,7 +499,7 @@ final class AppModel {
 
     func saveKey(_ key: String) {
         KeyStore.save(key)
-        tmdbKey = KeyStore.read()
+        ownTMDBKey = KeyStore.read()
     }
 
     /// Searches TMDB for the booking's title and applies the best match automatically

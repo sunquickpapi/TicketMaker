@@ -16,7 +16,8 @@ build/
 .swiftpm/
 .build/
 
-# Secrets (the TMDB key lives in the iPhone Keychain, never in code)
+# Secrets (this repository is public: the TMDB key stays on this Mac)
+TMDBKey.txt
 *.xcconfig.local
 Secrets.swift
 .env

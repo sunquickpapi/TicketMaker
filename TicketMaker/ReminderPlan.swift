@@ -56,7 +56,7 @@ enum ReminderPlan {
         if settings.remindRelease {
             for r in releases {
                 out.append(PlannedReminder(id: "watch-\(r.id)", at: r.at, title: "🎟️ \(r.title) is out today",
-                                           body: "It’s on your watchlist. Open Discover to plan a movie night."))
+                                           body: "It’s on your watchlist. Open Ticket Maker to plan a movie night."))
             }
         }
         if settings.remindAnniversary {

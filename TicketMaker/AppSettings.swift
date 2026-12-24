@@ -81,6 +81,18 @@ enum Reminders {
         await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
     }
 
+    /// "Added to My Tickets", straight away. Tapping it opens that movie night.
+    static func announceImport(_ b: Booking, when: String, isNew: Bool) async {
+        let content = UNMutableNotificationContent()
+        content.title = isNew ? "🎟️ \(b.displayTitle) added" : "\(b.displayTitle) is already in My Tickets"
+        let place = [when, b.cinema].filter { !$0.isEmpty }.joined(separator: " · ")
+        content.body = isNew && b.needsGuests && !b.isPast ? place + ". Tap to add who’s coming." : place + "."
+        content.sound = .default
+        content.userInfo = ["night": b.id.uuidString]
+        try? await UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: "import-\(b.id.uuidString)", content: content, trigger: nil))
+    }
+
     /// Makes the pending notifications match `plan`: old ones go, new and changed ones are added.
     static func sync(_ plan: [PlannedReminder]) async {
         let center = UNUserNotificationCenter.current()

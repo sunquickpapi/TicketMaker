@@ -1,16 +1,32 @@
 import UIKit
 import SwiftUI
 
-/// Settings: a short main page — "You", then one row per area, each opening its own page.
+/// Profile: you and your movie life, then the settings, one row per area.
+/// Opened from the editor it is only the settings.
 struct SettingsView: View {
-    /// True on the Settings tab; false when opened from the editor (keeps the Back button).
+    /// True on the Profile tab; false when opened from the editor (keeps the Back button).
     var isRoot = true
     @Environment(AppModel.self) private var model
+    @State private var showRecap = false
 
     var body: some View {
         List {
-            Section { YouCard() }
+            Section {
+                YouCard()
+                if isRoot { ProfileStats() }
+            }
+            .listRowBackground(Mono.card)
+            .listRowSeparator(.hidden)
+
+            if isRoot {
+                Section {
+                    Button { showRecap = true } label: {
+                        SettingsRow(icon: "sparkles", title: "Your \(String(yearStats.year)) recap", value: yearStats.filmsText)
+                    }
+                    .disabled(yearStats.films.isEmpty)
+                }
                 .listRowBackground(Mono.card)
+            }
 
             Section {
                 NavigationLink { TicketDefaultsPage() } label: {
@@ -24,6 +40,8 @@ struct SettingsView: View {
                                 value: model.hasTMDBKey ? "Connected" : "Set up",
                                 valueIcon: model.hasTMDBKey ? "checkmark.circle.fill" : nil)
                 }
+            } header: {
+                if isRoot { settingsHeader("Settings") }
             }
             .listRowBackground(Mono.card)
 
@@ -33,7 +51,8 @@ struct SettingsView: View {
                                 value: CinemaPlaces.count == 0 ? "None" : "\(CinemaPlaces.count)")
                 }
                 NavigationLink { BackupPage() } label: {
-                    SettingsRow(icon: "externaldrive", title: "Back up & restore", value: "")
+                    SettingsRow(icon: "externaldrive", title: "Back up & restore",
+                                value: !model.autoBackup.isOn ? "Manual" : model.autoBackup.problem.isEmpty ? "Automatic" : "Check folder")
                 }
             }
             .listRowBackground(Mono.card)
@@ -48,7 +67,18 @@ struct SettingsView: View {
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Mono.background.ignoresSafeArea())
-        .modifier(MonoPage(title: "Settings", isRoot: isRoot))
+        .modifier(MonoPage(title: isRoot ? "Profile" : "Settings", isRoot: isRoot))
+        .contentMargins(.bottom, isRoot ? 24 : 0, for: .scrollContent)      // clear of the raised Create button
+        .sheet(isPresented: $showRecap) { RecapView(stats: yearStats, owner: model.settings.hostName) }
+    }
+
+    private var yearStats: DiaryStats { DiaryStats(watched: model.watchedNights, me: model.settings.hostName) }
+
+    private func settingsHeader(_ text: String) -> some View {
+        Text(text.uppercased())
+            .font(.caption.weight(.medium))
+            .tracking(2)
+            .foregroundStyle(Mono.tertiary)
     }
 
     private var defaultsSummary: String {
@@ -102,7 +132,58 @@ struct SettingsRow: View {
     }
 }
 
-/// The user at the top of Settings: avatar (emoji or initials) and the name used as host.
+/// Everything you've watched, in three numbers.
+struct ProfileStats: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let nights = model.watchedNights
+        let minutes = nights.compactMap(\.runtime).reduce(0, +)
+        HStack(spacing: 8) {
+            tile("\(nights.count)", nights.count == 1 ? "movie night" : "movie nights")
+            tile("\(minutes / 60)h", "in the cinema")
+            tile("\(model.friends.count)", model.friends.count == 1 ? "friend" : "friends")
+        }
+        .padding(.bottom, 8)
+    }
+
+    private func tile(_ value: String, _ label: String) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.title2.weight(.heavy)).foregroundStyle(Mono.text)
+            Text(label).font(.caption).foregroundStyle(Mono.secondary).lineLimit(1).minimumScaleFactor(0.75)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(Mono.cardRaised, in: RoundedRectangle(cornerRadius: 12))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// Your emoji or initials in a circle.
+struct MyAvatar: View {
+    @Environment(AppModel.self) private var model
+    var size: CGFloat = 56
+
+    var body: some View {
+        let e = model.settings.myEmoji
+        if e.isEmpty {
+            Monogram(initials: initials, size: size)
+        } else {
+            Text(e).font(.system(size: size * 0.54))
+                .frame(width: size, height: size)
+                .background(Mono.background, in: Circle())
+                .overlay(Circle().strokeBorder(Mono.hairline, lineWidth: 1))
+        }
+    }
+
+    private var initials: String {
+        let parts = model.settings.hostName.split(separator: " ").prefix(2)
+        let s = parts.compactMap(\.first).map(String.init).joined().uppercased()
+        return s.isEmpty ? "?" : s
+    }
+}
+
+/// The user at the top of Profile: avatar (emoji or initials) and the name used as host.
 struct YouCard: View {
     @Environment(AppModel.self) private var model
     @State private var editingEmoji = false
@@ -111,7 +192,7 @@ struct YouCard: View {
     var body: some View {
         @Bindable var model = model
         HStack(spacing: 14) {
-            Button { emoji = model.settings.myEmoji; editingEmoji = true } label: { avatar }
+            Button { emoji = model.settings.myEmoji; editingEmoji = true } label: { MyAvatar(size: 56) }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Change your emoji")
             VStack(alignment: .leading, spacing: 2) {
@@ -136,25 +217,5 @@ struct YouCard: View {
         } message: {
             Text("Shown instead of your initials.")
         }
-    }
-
-    private var avatar: some View {
-        let e = model.settings.myEmoji
-        return Group {
-            if e.isEmpty {
-                Monogram(initials: initials, size: 56)
-            } else {
-                Text(e).font(.system(size: 30))
-                    .frame(width: 56, height: 56)
-                    .background(Mono.background, in: Circle())
-                    .overlay(Circle().strokeBorder(Mono.hairline, lineWidth: 1))
-            }
-        }
-    }
-
-    private var initials: String {
-        let parts = model.settings.hostName.split(separator: " ").prefix(2)
-        let s = parts.compactMap(\.first).map(String.init).joined().uppercased()
-        return s.isEmpty ? "?" : s
     }
 }

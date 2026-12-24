@@ -1,110 +1,99 @@
 import UIKit
 import SwiftUI
 
-/// Now Showing / Coming Soon in Malaysia, from TMDB, plus the user's Watchlist.
-/// Pick a film to plan a movie night or save it for later.
-struct DiscoverView: View {
-    enum Feed: String, CaseIterable, Identifiable {
-        case nowShowing = "now_playing", comingSoon = "upcoming", watchlist = "watchlist"
-        var id: String { rawValue }
-        var title: String {
-            switch self {
-            case .nowShowing: "Now Showing"
-            case .comingSoon: "Coming Soon"
-            case .watchlist: "Watchlist"
-            }
+enum DiscoverFeed: String, CaseIterable, Identifiable, Hashable {
+    case nowShowing = "now_playing", comingSoon = "upcoming", watchlist = "watchlist"
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .nowShowing: "Now Showing"
+        case .comingSoon: "Coming Soon"
+        case .watchlist: "Watchlist"
         }
     }
+}
 
+/// Now Showing / Coming Soon in Malaysia, from TMDB, plus the user's Watchlist. Opened from Home.
+/// Pick a film to plan a movie night or save it for later.
+struct DiscoverView: View {
     @Environment(AppModel.self) private var model
-    @State private var feed: Feed = .nowShowing
-    @State private var movies: [Feed: [TMDB.Movie]] = [:]
-    @State private var updated: [Feed: Date] = [:]
-    @State private var restored = false
     @Environment(\.scenePhase) private var scenePhase
-    @State private var loadingFeeds: Set<Feed> = []
-    @State private var errors: [Feed: String] = [:]
+    @State private var feed: DiscoverFeed
+    @State private var lists = DiscoverLists.shared
     @State private var selected: TMDB.Movie?
-    @State private var path: [UUID] = []
+    /// Opens the editor for a newly planned booking.
+    private let open: (UUID) -> Void
+
+    init(feed: DiscoverFeed = .nowShowing, open: @escaping (UUID) -> Void) {
+        _feed = State(initialValue: feed)
+        self.open = open
+    }
 
     private let columns = [GridItem(.adaptive(minimum: 104, maximum: 160), spacing: 14, alignment: .top)]
 
-    private var loading: Bool { loadingFeeds.contains(feed) }
-    private var error: String { errors[feed] ?? "" }
+    private var movies: [TMDB.Movie] { lists.movies[feed] ?? [] }
+    private var loading: Bool { lists.loading.contains(feed) }
+    private var error: String { lists.errors[feed] ?? "" }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            Group {
-                if !model.hasTMDBKey {
-                    ContentUnavailableView {
-                        Label("Add your TMDB key", systemImage: "popcorn")
-                    } description: {
-                        Text("Discover shows what’s in Malaysian cinemas now and coming soon. Add your free TMDB key in Settings to turn it on.")
-                    }
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 16) {
-                            Picker("Feed", selection: $feed) {
-                                ForEach(Feed.allCases) { Text($0.title).tag($0) }
-                            }
-                            .pickerStyle(.segmented)
-
-                            if feed != .watchlist { updatedLine }
-
-                            if feed == .watchlist {
-                                watchlistGrid
-                            } else if loading && (movies[feed] ?? []).isEmpty {
-                                ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
-                            } else if !error.isEmpty && (movies[feed] ?? []).isEmpty {
-                                Text(error).font(.subheadline).foregroundStyle(Mono.secondary)
-                                    .frame(maxWidth: .infinity).padding(.top, 40)
-                            } else {
-                                LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
-                                    ForEach(movies[feed] ?? []) { m in posterButton(m) }
-                                }
-                            }
-
-                            Text("Movie data and images from TMDB.")
-                                .font(.caption2)
-                                .foregroundStyle(Mono.tertiary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 8)
+        Group {
+            if !model.hasTMDBKey {
+                ContentUnavailableView {
+                    Label("Add your TMDB key", systemImage: "popcorn")
+                } description: {
+                    Text("Discover shows what’s in Malaysian cinemas now and coming soon. Add your free TMDB key in Profile → Movie info to turn it on.")
+                }
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        Picker("Feed", selection: $feed) {
+                            ForEach(DiscoverFeed.allCases) { Text($0.title).tag($0) }
                         }
-                        .padding()
+                        .pickerStyle(.segmented)
+
+                        if feed != .watchlist { updatedLine }
+
+                        if feed == .watchlist {
+                            watchlistGrid
+                        } else if loading && movies.isEmpty {
+                            ProgressView().frame(maxWidth: .infinity).padding(.top, 60)
+                        } else if !error.isEmpty && movies.isEmpty {
+                            Text(error).font(.subheadline).foregroundStyle(Mono.secondary)
+                                .frame(maxWidth: .infinity).padding(.top, 40)
+                        } else {
+                            LazyVGrid(columns: columns, alignment: .leading, spacing: 18) {
+                                ForEach(movies) { m in posterButton(m) }
+                            }
+                        }
+
+                        Text("Movie data and images from TMDB.")
+                            .font(.caption2)
+                            .foregroundStyle(Mono.tertiary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 8)
                     }
-                    .refreshable {
-                        let f = feed
-                        await Task { await load(f, force: true) }.value     // finishes even if the page redraws
-                    }
-                    .task(id: feed) {
-                        restoreSaved()
-                        let f = feed
-                        await Task { await load(f) }.value      // switching lists doesn't cancel this one
-                    }
-                    // Back in the app after a while: refresh if the list is from an earlier day or 6+ hours old.
-                    .onChange(of: scenePhase) { _, phase in
-                        if phase == .active { Task { await load(feed) } }
-                    }
+                    .padding()
+                    .padding(.bottom, 20)       // clear of the raised Create button
+                }
+                .refreshable {
+                    let f = feed
+                    // Its own task: finishes even if the page redraws.
+                    await Task { await lists.load(f, key: model.tmdbKey, force: true) }.value
+                }
+                .task(id: feed) {
+                    lists.restoreSaved()
+                    let f = feed
+                    await Task { await lists.load(f, key: model.tmdbKey) }.value      // switching lists doesn't cancel this one
+                }
+                // Back in the app after a while: refresh if the list is from an earlier day or 6+ hours old.
+                .onChange(of: scenePhase) { _, phase in
+                    if phase == .active { Task { await lists.load(feed, key: model.tmdbKey) } }
                 }
             }
-            .background(Mono.background.ignoresSafeArea())
-            .navigationTitle("Discover")
-            .navigationDestination(for: UUID.self) { _ in EditorView().modifier(StandardAppearance()) }
-            .sheet(item: $selected) { m in
-                MovieSheet(movie: m) {
-                    // "Plan a movie night": new booking with this film, then open it.
-                    Task {
-                        await model.startNew(from: m)
-                        selected = nil
-                        try? await Task.sleep(for: .milliseconds(350))
-                        path.append(model.currentID)
-                    }
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-            }
-            .modifier(MonoPage(title: "Discover"))
         }
+        .background(Mono.background.ignoresSafeArea())
+        .movieSheet($selected, open: open)
+        .modifier(MonoPage(title: "Discover", isRoot: false))
     }
 
     // MARK: Watchlist
@@ -178,7 +167,7 @@ struct DiscoverView: View {
                 if loading {
                     ProgressView().controlSize(.mini)
                     Text("Updating…")
-                } else if let when = updated[feed] {
+                } else if let when = lists.updated[feed] {
                     Image(systemName: "clock.arrow.circlepath")
                     Text("Updated \(Self.ago(when, now: ctx.date))")
                     if !error.isEmpty { Text("· couldn’t refresh") }
@@ -197,19 +186,32 @@ struct DiscoverView: View {
         f.unitsStyle = .full
         return f.localizedString(for: date, relativeTo: now)
     }
+}
+
+/// The two TMDB lists, shared by Home and Discover so they are fetched once.
+@Observable
+final class DiscoverLists {
+    static let shared = DiscoverLists()
+
+    var movies: [DiscoverFeed: [TMDB.Movie]] = [:]
+    var updated: [DiscoverFeed: Date] = [:]
+    var loading: Set<DiscoverFeed> = []
+    var errors: [DiscoverFeed: String] = [:]
+    @ObservationIgnored private var restored = false
 
     /// A list needs fetching again when it's from an earlier day or more than 6 hours old.
-    private func isStale(_ f: Feed) -> Bool {
+    private func isStale(_ f: DiscoverFeed) -> Bool {
         guard let when = updated[f], !(movies[f] ?? []).isEmpty else { return true }
         return !Calendar.current.isDateInToday(when) || Date().timeIntervalSince(when) > 6 * 3600
     }
 
     /// Shows the last saved lists straight away (also offline), once per launch.
-    private func restoreSaved() {
+    @MainActor
+    func restoreSaved() {
         guard !restored else { return }
         restored = true
         for (raw, entry) in DiscoverStore.load() {
-            guard let f = Feed(rawValue: raw) else { continue }
+            guard let f = DiscoverFeed(rawValue: raw) else { continue }
             movies[f] = f == .comingSoon ? Self.stillComing(entry.movies) : entry.movies
             updated[f] = entry.updated
         }
@@ -221,21 +223,50 @@ struct DiscoverView: View {
             .sorted { ($0.releaseDate ?? "") < ($1.releaseDate ?? "") }
     }
 
-    private func load(_ f: Feed, force: Bool = false) async {
-        guard f != .watchlist, model.hasTMDBKey, !loadingFeeds.contains(f) else { return }
+    @MainActor
+    func load(_ f: DiscoverFeed, key: String, force: Bool = false) async {
+        guard f != .watchlist, !key.isEmpty, !loading.contains(f) else { return }
         guard force || isStale(f) else { return }
-        loadingFeeds.insert(f)
+        loading.insert(f)
         errors[f] = nil
-        defer { loadingFeeds.remove(f) }
+        defer { loading.remove(f) }
         do {
-            var list = try await TMDB.fullList(f.rawValue, key: model.tmdbKey)
+            var list = try await TMDB.fullList(f.rawValue, key: key)
             if f == .comingSoon { list = Self.stillComing(list) }
             withAnimation(.easeInOut(duration: 0.25)) { movies[f] = list }
             updated[f] = Date()
             DiscoverStore.save(f.rawValue, movies: list)
         } catch {
-            // Keep showing the saved list; the line above it says the refresh failed.
+            // Keep showing the saved list; Discover says the refresh failed.
             errors[f] = error.localizedDescription
+        }
+    }
+}
+
+extension View {
+    /// A film's details with "Plan a movie night", which starts a booking and then opens it.
+    func movieSheet(_ selected: Binding<TMDB.Movie?>, open: @escaping (UUID) -> Void) -> some View {
+        modifier(MovieSheetModifier(selected: selected, open: open))
+    }
+}
+
+private struct MovieSheetModifier: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var selected: TMDB.Movie?
+    let open: (UUID) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $selected) { m in
+            MovieSheet(movie: m) {
+                Task {
+                    await model.startNew(from: m)
+                    selected = nil
+                    try? await Task.sleep(for: .milliseconds(350))      // the sheet closes first
+                    open(model.currentID)
+                }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
     }
 }
@@ -276,7 +307,7 @@ extension ISO8601DateFormatter {
     }()
 }
 
-private struct PosterCard: View {
+struct PosterCard: View {
     let movie: TMDB.Movie
     var saved = false
     var note: String? = nil
@@ -435,7 +466,7 @@ private struct MovieSheet: View {
         let plan = "Plan a movie night starts a new ticket with this film’s title and poster. Add the cinema and seats, or paste your receipt once you’ve booked."
         guard watching, let at = ReleaseReminders.fireDate(WatchItem(movie)) else { return plan }
         guard model.settings.remindersOn && model.settings.remindRelease else {
-            return "Turn on Reminders in Settings to get a reminder on release day. " + plan
+            return "Turn on Reminders in Profile to get a reminder on release day. " + plan
         }
         let f = DateFormatter()
         f.dateFormat = "EEE d MMM"

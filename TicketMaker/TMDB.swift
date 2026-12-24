@@ -5,7 +5,8 @@ import Security
 //
 // This product uses the TMDB API but is not endorsed or certified by TMDB.
 // Free for non-commercial use with attribution (see SettingsView → Credits).
-// The key is entered in the app and kept in the Keychain — never in source code.
+// Keys: the app's own key comes from TMDBKey.txt (left out of git, see BundledKey); a key the user
+// adds in Settings is kept in the Keychain and is used instead.
 
 enum TMDB {
     static let apiBase = "https://api.themoviedb.org/3"
@@ -15,8 +16,8 @@ enum TMDB {
         case noKey, badKey, network(String), notFound
         var errorDescription: String? {
             switch self {
-            case .noKey: "Add your TMDB key in Settings first."
-            case .badKey: "TMDB didn’t accept that key. Check it in Settings."
+            case .noKey: "Add a TMDB key in Profile → Movie info first."
+            case .badKey: "TMDB didn’t accept that key. Check it in Profile → Movie info."
             case .network(let m): "Couldn’t reach TMDB (\(m))."
             case .notFound: "No movie found with that title on TMDB."
             }
@@ -152,7 +153,27 @@ enum TMDB {
     }
 }
 
-// MARK: - Keychain for the TMDB key
+// MARK: - The key that comes with the app
+
+/// Read from TMDBKey.txt in the app, so people don't need a key of their own. The file is in
+/// .gitignore because the GitHub repository is public; without it the app still builds and
+/// asks for a key in Settings.
+enum BundledKey {
+    static let value: String = {
+        guard let url = Bundle.main.url(forResource: "TMDBKey", withExtension: "txt"),
+              let text = try? String(contentsOf: url, encoding: .utf8) else { return "" }
+        return key(in: text)
+    }()
+
+    /// The first line that isn't empty or a "#" note.
+    static func key(in text: String) -> String {
+        text.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty && !$0.hasPrefix("#") } ?? ""
+    }
+}
+
+// MARK: - Keychain for the user's own TMDB key
 
 enum KeyStore {
     private static let service = "my.fvlnzm.TicketMaker"

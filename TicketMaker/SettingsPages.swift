@@ -236,7 +236,7 @@ struct TMDBPage: View {
                         .font(.title2)
                         .foregroundStyle(model.hasTMDBKey ? Color.green : Mono.secondary)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.hasTMDBKey ? "Connected" : "Not set up")
+                        Text(!model.hasTMDBKey ? "Not set up" : model.ownTMDBKey.isEmpty ? "Ready to use" : "Using your key")
                             .font(.headline)
                             .foregroundStyle(Mono.text)
                         Text("Posters, age rating, genre and running time")
@@ -271,7 +271,7 @@ struct TMDBPage: View {
                     Task { await saveAndTest() }
                 } label: {
                     HStack {
-                        Text(model.hasTMDBKey && draft == model.tmdbKey ? "Test key" : "Save and test key")
+                        Text(!model.ownTMDBKey.isEmpty && draft == model.ownTMDBKey ? "Test key" : "Save and test key")
                         if checking { Spacer(); ProgressView() }
                     }
                 }
@@ -283,9 +283,10 @@ struct TMDBPage: View {
                         .font(.footnote)
                 }
             } header: {
-                Text("Your key")
+                Text(BundledKey.value.isEmpty ? "Your key" : "Your own key (optional)")
             } footer: {
-                Text("Kept only in this iPhone’s Keychain.")
+                Text(BundledKey.value.isEmpty ? "Kept only in this iPhone’s Keychain."
+                     : "Movie info already works without one. A key you add is used instead, and is kept only in this iPhone’s Keychain.")
             }
             .listRowBackground(Mono.card)
 
@@ -293,7 +294,7 @@ struct TMDBPage: View {
                 Link(destination: URL(string: "https://www.themoviedb.org/settings/api")!) {
                     Label("Get a free key at themoviedb.org", systemImage: "key")
                 }
-                if model.hasTMDBKey {
+                if !model.ownTMDBKey.isEmpty {
                     Button("Remove key", role: .destructive) {
                         model.saveKey("")
                         draft = ""
@@ -304,7 +305,7 @@ struct TMDBPage: View {
             .listRowBackground(Mono.card)
         }
         .settingsPage("Movie info")
-        .onAppear { draft = model.tmdbKey }
+        .onAppear { draft = model.ownTMDBKey }
     }
 
     @MainActor
@@ -410,6 +411,21 @@ struct TicketMakerBackup: Codable {
     var friends: [String: FriendProfile]
     var cinemas: [String: CinemaPlace]
     var photos: [String: Data]
+
+    func encoded() throws -> Data {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        encoder.outputFormatting = .sortedKeys
+        return try encoder.encode(self)
+    }
+
+    /// Changes whenever something in the backup does. Photos never change under the same name, so names are enough.
+    func fingerprint() -> String {
+        var copy = self
+        copy.createdAt = Date(timeIntervalSince1970: 0)
+        copy.photos = photos.mapValues { _ in Data() }
+        return (try? copy.encoded()).map(AutoBackup.hash) ?? ""
+    }
 }
 
 extension AppModel {
@@ -421,6 +437,58 @@ extension AppModel {
         for n in names { if let d = NightPhotos.data(n) { photos[n] = d } }
         return TicketMakerBackup(bookings: saved, settings: settings, watchlist: watchlist,
                                  friends: friendProfiles, cinemas: CinemaPlaces.all, photos: photos)
+    }
+
+    // MARK: Automatic backups
+
+    /// Uses this folder from now on, and backs up to it straight away.
+    @MainActor
+    func startAutoBackup(in folder: URL) async {
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        var state = AutoBackup.State()
+        state.folder = folder.lastPathComponent
+        do { state.bookmark = try folder.bookmarkData() } catch { state.problem = "Couldn’t keep access to that folder. Choose another one." }
+        autoBackup = state
+        autoBackup.save()
+        if state.isOn { await runAutoBackup(force: true) }
+    }
+
+    /// Stops automatic backups. The files already made stay in the folder.
+    func stopAutoBackup() {
+        autoBackup = AutoBackup.State()
+        autoBackup.save()
+    }
+
+    /// Writes a backup if a day has passed and something changed; `force` writes one now.
+    @MainActor
+    func runAutoBackup(force: Bool = false) async {
+        guard !storageLocked, !backingUp, autoBackup.isOn, force || autoBackup.isDue(), !savedBookings.isEmpty else { return }
+        backingUp = true
+        defer { backingUp = false }
+        let before = autoBackup
+        let backup = makeBackup()
+        let after = await Task.detached(priority: .utility) {
+            AutoBackup.run(before, fingerprint: backup.fingerprint(), force: force) { try backup.encoded() }
+        }.value
+        guard autoBackup.bookmark == before.bookmark else { return }     // folder changed or turned off meanwhile
+        autoBackup = after
+        autoBackup.save()
+    }
+
+    /// Called when the app is left: iOS gives it a little time to finish.
+    @MainActor
+    func backUpBeforeSleep() {
+        guard autoBackup.isOn, autoBackup.isDue() else { return }
+        var id = UIBackgroundTaskIdentifier.invalid
+        id = UIApplication.shared.beginBackgroundTask {
+            UIApplication.shared.endBackgroundTask(id)
+            id = .invalid
+        }
+        Task { @MainActor in
+            await runAutoBackup()
+            if id != .invalid { UIApplication.shared.endBackgroundTask(id); id = .invalid }
+        }
     }
 
     /// Replaces what's on this iPhone with the backup. The TMDB key stays as it is.
@@ -447,6 +515,7 @@ struct BackupPage: View {
     @State private var share: ShareSet?
     @State private var working = false
     @State private var importing = false
+    @State private var choosingFolder = false
     @State private var pending: TicketMakerBackup?
     @State private var message: (ok: Bool, text: String)?
 
@@ -460,7 +529,7 @@ struct BackupPage: View {
                     Text("Keep a copy of your movie nights")
                         .font(.headline)
                         .foregroundStyle(Mono.text)
-                    Text("Everything lives only on this iPhone. A backup is one file with your tickets, notes, ratings, photos, friends, Watchlist and saved cinemas. Save it to Files or iCloud Drive.")
+                    Text("Everything lives only on this iPhone. A backup is one file with your tickets, notes, ratings, photos, friends, Watchlist and saved cinemas.")
                         .font(.subheadline)
                         .foregroundStyle(Mono.secondary)
                 }
@@ -476,10 +545,12 @@ struct BackupPage: View {
             }
             .listRowBackground(Mono.card)
 
+            automaticSection
+
             Section {
                 Button { Task { await export() } } label: {
                     HStack {
-                        Label("Back up now", systemImage: "square.and.arrow.up")
+                        Label("Save or share a backup", systemImage: "square.and.arrow.up")
                         if working { Spacer(); ProgressView() }
                     }
                 }
@@ -496,7 +567,7 @@ struct BackupPage: View {
                         .foregroundStyle(message.ok ? Color.green : Color.orange)
                 }
             } footer: {
-                Text("Restoring replaces what’s on this iPhone. Your TMDB key isn’t included; add it again under Movie info.")
+                Text("Restoring replaces what’s on this iPhone. If you added your own TMDB key, add it again under Movie info.")
             }
             .listRowBackground(Mono.card)
         }
@@ -517,6 +588,57 @@ struct BackupPage: View {
         }
     }
 
+    @ViewBuilder
+    private var automaticSection: some View {
+        let state = model.autoBackup
+        Section {
+            if state.isOn {
+                LabeledContent("Folder", value: state.folder)
+                LabeledContent("Last backup", value: state.lastBackup.map { Self.day.string(from: $0) } ?? "Not yet")
+                Button {
+                    Task {
+                        working = true
+                        await model.runAutoBackup(force: true)
+                        working = false
+                    }
+                } label: {
+                    HStack {
+                        Label("Back up now", systemImage: "arrow.clockwise")
+                        if working { Spacer(); ProgressView() }
+                    }
+                }
+                .disabled(working || model.savedBookings.isEmpty)
+            }
+            if !state.problem.isEmpty {
+                Label(state.problem, systemImage: "exclamationmark.triangle.fill")
+                    .font(.footnote)
+                    .foregroundStyle(Color.orange)
+            }
+            Button { choosingFolder = true } label: {
+                Label(state.isOn ? "Change folder" : "Choose a folder", systemImage: "folder")
+            }
+            .disabled(working)
+            .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+                guard case .success(let url) = result else { return }
+                Task {
+                    working = true
+                    await model.startAutoBackup(in: url)
+                    working = false
+                }
+            }
+            if state.isOn {
+                Button("Turn off", role: .destructive) { model.stopAutoBackup() }
+                    .disabled(working)
+            }
+        } header: {
+            Text("Automatic")
+        } footer: {
+            Text(state.isOn ? "Once a day, when you leave the app and something has changed. The \(AutoBackup.keep) newest are kept."
+                            : "Pick a folder in iCloud Drive, so the backups are still there if you lose this iPhone or delete the app.")
+        }
+        .listRowBackground(Mono.card)
+    }
+
     private func stat(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
             Text(value).font(.headline).foregroundStyle(Mono.text)
@@ -531,9 +653,7 @@ struct BackupPage: View {
         working = true
         defer { working = false }
         await Task.yield()
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        guard let data = try? encoder.encode(model.makeBackup()) else {
+        guard let data = try? model.makeBackup().encoded() else {
             message = (false, "Couldn’t make the backup.")
             return
         }

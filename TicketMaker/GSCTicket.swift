@@ -14,7 +14,7 @@ enum GSCTicket {
 
         var errorDescription: String? {
             switch self {
-            case .noLink: "There’s no GSC ticket link in that. Copy the “Click here to print your ticket” link from the GSC email."
+            case .noLink: "There’s no cinema booking in that. It reads GSC, TGV, Mega Cineplex and MBO booking emails, or a GSC “print your ticket” link."
             case .notGSC: "That link isn’t a GSC ticket page."
             case .download: "Couldn’t open the GSC ticket page. Check your internet connection and try again."
             case .noDetails: "The GSC ticket page didn’t have any booking details. The link may have expired."
@@ -25,23 +25,8 @@ enum GSCTicket {
         var localizedStringResource: LocalizedStringResource { LocalizedStringResource(stringLiteral: errorDescription ?? "Import failed.") }
     }
 
-    /// Only GSC's own site, over HTTPS.
-    static func isGSC(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
-        return host == "gsc.com.my" || host.hasSuffix(".gsc.com.my")
-    }
-
-    /// The SelfPrint ticket link inside any text: a copied link, an email body, or a list of URLs.
-    /// Also finds it inside an email's HTML (href="…"), or percent-encoded inside a redirect link.
-    static func link(in text: String) -> URL? {
-        for candidate in [text, text.removingPercentEncoding ?? ""] where !candidate.isEmpty {
-            guard let m = Rx.groups("https?://[a-z0-9.-]*gsc\\.com\\.my/ETicket[^\\s\"'<>&]*(?:&amp;[^\\s\"'<>&]*)*", in: candidate) else { continue }
-            var raw = m[0].replacingOccurrences(of: "&amp;", with: "&")
-            if raw.lowercased().hasPrefix("http://") { raw = "https://" + raw.dropFirst("http://".count) }
-            if let url = URL(string: raw), isGSC(url) { return url }
-        }
-        return nil
-    }
+    static func isGSC(_ url: URL) -> Bool { GSCLink.isGSC(url) }
+    static func link(in text: String) -> URL? { GSCLink.find(in: text) }
 
     /// Downloads the ticket page and returns it as receipt text.
     static func receiptText(from url: URL) async throws -> String {
@@ -103,46 +88,54 @@ enum GSCTicket {
 
 // MARK: - Shortcuts action
 
-/// "Import GSC Ticket": for a Shortcuts automation on the GSC email, or a shared/copied link.
-/// Takes one or more emails (Mail can hand over several new emails at once) and imports every
-/// GSC ticket link it finds; the other emails are ignored. Doesn't open the app.
+/// "Import Cinema Ticket": for a Shortcuts automation on incoming email, or a copied GSC link.
+/// The automation can hand over every email in the account: bookings from any cinema are added and
+/// announced with a notification, everything else is ignored without a word. Doesn't open the app.
+/// The type keeps its first name, so automations made when it only read GSC emails still work.
 struct ImportGSCTicketIntent: AppIntent {
-    static var title: LocalizedStringResource = "Import GSC Ticket"
-    static var description = IntentDescription("Reads GSC booking emails or their “print your ticket” links and adds the movie nights to My Tickets. Emails without a GSC ticket are skipped.")
+    static var title: LocalizedStringResource = "Import Cinema Ticket"
+    static var description = IntentDescription("Reads booking emails from GSC, TGV, Mega Cineplex, MBO and other cinemas and adds the movie nights to My Tickets. Other emails are ignored.")
     static var openAppWhenRun: Bool = false
 
-    @Parameter(title: "Emails or links", description: "The email(s) from the automation, as HTML, or text containing a GSC ticket link.")
+    @Parameter(title: "Emails or links", description: "The email(s) from the automation, as HTML, or text with a booking or a GSC ticket link.")
     var texts: [String]
 
     static var parameterSummary: some ParameterSummary {
-        Summary("Import GSC tickets from \(\.$texts)")
+        Summary("Import cinema tickets from \(\.$texts)")
     }
 
+    /// Returns what was added, or an empty text when there was no booking.
     @MainActor
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        // Every distinct GSC link across all the emails.
+    func perform() async throws -> some IntentResult & ReturnsValue<String> {
+        // Every distinct booking across all the emails: a GSC link, or the details themselves.
         var links: [URL] = []
+        var emails: [CinemaEmail.Found] = []
         for t in texts {
-            if let url = GSCTicket.link(in: t), !links.contains(url) { links.append(url) }
+            if let url = GSCTicket.link(in: t) {
+                if !links.contains(url) { links.append(url) }
+            } else if let found = CinemaEmail.read(t), !emails.contains(where: { $0.text == found.text }) {
+                emails.append(found)
+            }
         }
-        guard !links.isEmpty else { throw GSCTicket.ImportError.noLink }
+
+        var failure: Error?
+        var imported: [(Booking, isNew: Bool)] = []
+        // One bad ticket doesn't stop the others.
+        for url in links {
+            do { imported.append(try await AppModel.shared.importGSCTicket(from: url)) } catch { failure = error }
+        }
+        for email in emails {
+            do { imported.append(try await AppModel.shared.importEmail(email)) } catch { failure = error }
+        }
 
         var lines: [String] = []
-        var failure: Error?
-        for url in links {
-            // One bad link doesn't stop the others.
-            let imported: (Booking, isNew: Bool)
-            do { imported = try await AppModel.shared.importGSCTicket(from: url) } catch { failure = error; continue }
-            let (b, isNew) = imported
+        for (b, isNew) in imported {
             let when = b.formatted(b.hasTime ? "EEE d MMM, h:mm a" : "EEE d MMM")
-            lines.append(isNew ? "Added \(b.displayTitle) · \(when) to My Tickets." : "\(b.displayTitle) · \(when) is already in My Tickets.")
+            lines.append("\(b.displayTitle) · \(when)")
+            await Reminders.announceImport(b, when: when, isNew: isNew)
         }
-        if let failure {
-            if lines.isEmpty { throw failure }
-            lines.append("One ticket couldn’t be added: \(failure.localizedDescription)")
-        }
-        if lines.contains(where: { $0.hasPrefix("Added") }) { lines.append("Open Ticket Maker to add who’s coming.") }
-        return .result(dialog: IntentDialog(stringLiteral: lines.joined(separator: "\n")))
+        if let failure { throw failure }        // a real booking that couldn't be added: Shortcuts shows why
+        return .result(value: lines.joined(separator: "\n"))
     }
 }
 
@@ -150,8 +143,8 @@ struct TicketMakerShortcuts: AppShortcutsProvider {
     static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: ImportGSCTicketIntent(),
-            phrases: ["Import a GSC ticket in \(.applicationName)"],
-            shortTitle: "Import GSC Ticket",
+            phrases: ["Import a cinema ticket in \(.applicationName)", "Import a GSC ticket in \(.applicationName)"],
+            shortTitle: "Import Cinema Ticket",
             systemImageName: "ticket"
         )
     }

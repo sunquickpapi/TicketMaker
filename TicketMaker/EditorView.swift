@@ -40,7 +40,9 @@ struct EditorView: View {
             .navigationBarTitleDisplayMode(.inline)
             .scrollDismissesKeyboard(.interactively)
             .safeAreaInset(edge: .bottom) { actionBar }
-            .toolbar(.hidden, for: .tabBar)   // the editor gets the full screen
+            .hidesTabBar()   // the editor gets the full screen
+            .onAppear { TabBarState.shared.editorOpen = true }
+            .onDisappear { TabBarState.shared.editorOpen = false }
             .onAppear(perform: askForNamesIfImported)
             // Not saved yet: Back asks first, so a scanned receipt is never lost by accident.
             .navigationBarBackButtonHidden(model.bookingNeedsSave)
@@ -222,7 +224,7 @@ struct EditorView: View {
         } header: {
             Text("1 · From your \(b.importedFrom)")
         } footer: {
-            Text("Added automatically from the GSC email. To change anything, edit the sections below.")
+            Text("Added automatically from the booking email. To change anything, edit the sections below.")
         }
     }
 

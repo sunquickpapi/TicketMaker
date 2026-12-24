@@ -167,7 +167,12 @@ enum ReceiptParser {
         // 3. Cinema: "Penang - Queensbay Mall" → place Penang, cinema Queensbay Mall
         if let c = v["cinema"] {
             let p = Rx.split(c, by: "\\s+[-–—]\\s+")
-            if p.count == 2 { out.place = p[0]; out.cinema = p[1] } else { out.cinema = c }
+            if p.count == 2 {
+                // "Mega Cineplex - Riverfront Sungai Petani" has the cinema first, then the place.
+                let brandFirst = Rx.groups("\\b(cineplex|cinemas?|gsc|tgv|mbo|lfs|mmcineplexes)\\b", in: p[0]) != nil
+                out.place = brandFirst ? p[1] : p[0]
+                out.cinema = brandFirst ? p[0] : p[1]
+            } else { out.cinema = c }
         }
         // Title: labelled, or (GSC style) the unlabelled line(s) above the first label.
         var title = v["title"] ?? ""

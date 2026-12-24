@@ -1,37 +1,39 @@
 import UIKit
 import SwiftUI
 
-// MARK: - Root: loading screen, then the four tabs
+// MARK: - Root: loading screen, then the five tabs
 
-enum AppTab: Hashable { case create, tickets, discover, friends, settings }
+enum AppTab: Hashable { case home, tickets, create, friends, profile }
 
 struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.colorScheme) private var systemScheme
     @State private var showSplash = true
-    @State private var tab: AppTab = .create
+    @State private var tab: AppTab = .home
+    @State private var homeResets = 0
+    @State private var bar = TabBarState.shared
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             TabView(selection: $tab) {
-                HomeView()
-                    .tabItem { Label("Create", systemImage: "ticket") }
-                    .tag(AppTab.create)
+                HomePage(tab: $tab, resetCount: homeResets)
+                    .tabItem { Label("Home", systemImage: "house") }
+                    .tag(AppTab.home)
                 MyTicketsView(tab: $tab)
                     .tabItem { Label("My Tickets", systemImage: "rectangle.stack") }
                     .badge(model.upcomingSessions.count)
                     .tag(AppTab.tickets)
-                DiscoverView()
-                    .tabItem { Label("Discover", systemImage: "popcorn") }
-                    .tag(AppTab.discover)
+                CreateView()
+                    .tabItem { Image(uiImage: UIImage()) }      // blank: CreateButton sits here
+                    .tag(AppTab.create)
                 FriendsView(tab: $tab)
                     .tabItem { Label("Friends", systemImage: "person.2") }
                     .tag(AppTab.friends)
                 NavigationStack { SettingsView() }
-                    .tabItem { Label("Settings", systemImage: "gearshape") }
-                    .tag(AppTab.settings)
+                    .tabItem { Label("Profile", systemImage: "person.crop.circle") }
+                    .tag(AppTab.profile)
             }
             .tint(Mono.text)
             .environment(\.systemColorScheme, systemScheme)
@@ -39,11 +41,39 @@ struct RootView: View {
             // Watched here, on the page that is always there, so changes made on any Settings page are kept.
             .onChange(of: model.settings) { _, _ in model.saveSettings() }
             .onChange(of: scenePhase, initial: true) { _, phase in
-                if phase == .active { Task { await model.fetchMissingMovieInfo() } }
+                if phase == .active {
+                    Task {
+                        await model.importShared()
+                        await model.fetchMissingMovieInfo()
+                    }
+                }
+                if phase == .background {
+                    model.backUpBeforeSleep()
+                    returnToHome()
+                }
+            }
+            .alert("Couldn’t add that ticket", isPresented: Binding(get: { !model.shareProblem.isEmpty },
+                                                                    set: { if !$0 { model.shareProblem = "" } })) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text(model.shareProblem)
             }
             // A tapped "How was it?" reminder: go to My Tickets, which opens the page.
             .onChange(of: model.openNight, initial: true) { _, id in if id != nil { tab = .tickets } }
             .onChange(of: model.openFriend, initial: true) { _, id in if id != nil { tab = .friends } }
+
+            // Stands on the middle slot of the tab bar, rising a little above it.
+            VStack {
+                Spacer()
+                if !bar.isHidden {
+                    CreateButton(isSelected: tab == .create) { tab = .create }
+                        .offset(x: CreateButton.slotOffset)
+                        .padding(.bottom, 5)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
+            }
+            .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: bar.isHidden)
+            .ignoresSafeArea(.keyboard)
 
             if showSplash {
                 SplashView()
@@ -62,6 +92,15 @@ struct RootView: View {
         // Opened from a notification: go straight to that page.
         .onChange(of: model.openNight) { _, id in if id != nil { showSplash = false } }
         .onChange(of: model.openFriend) { _, id in if id != nil { showSplash = false } }
+    }
+
+    /// The app always reopens on Home. The one exception is a ticket you're still filling in, so you can
+    /// leave to copy a receipt and come back to it. (A tapped notification still opens its own page.)
+    private func returnToHome() {
+        guard !(bar.editorOpen && !model.booking.isSaved) else { return }
+        tab = .home
+        homeResets += 1
+        bar.reset()
     }
 
     private func hideSplash() {
@@ -147,7 +186,7 @@ struct StandardAppearance: ViewModifier {
     }
 }
 
-/// Black-and-white page look shared by Create, My Tickets, Discover and Settings (follows Light/Dark).
+/// Black-and-white page look shared by all the main pages (follows Light/Dark).
 ///
 /// On a tab's first page the system navigation bar is hidden and the page draws its own large
 /// title, so the title is always visible in Light and Dark mode on every iOS version.
@@ -188,7 +227,7 @@ struct PageHeader: View {
     }
 }
 
-// MARK: - Home: choose a style
+// MARK: - Create: choose a style
 
 /// Neutral black-and-white palette for the main pages, so the coloured ticket styles stand out.
 /// Follows the iPhone's Light/Dark setting: black page + white text in Dark, white page + black text in Light.
@@ -238,7 +277,7 @@ enum TicketShape: String, CaseIterable, Identifiable {
     var styles: [TicketStyle] { TicketStyle.allCases.filter { $0.isPortrait == (self == .vertical) } }
 }
 
-struct HomeView: View {
+struct CreateView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var path: [TicketStyle] = []
@@ -304,10 +343,11 @@ struct HomeView: View {
                         .transition(.opacity)
                     }
                     .padding()
+                    .padding(.bottom, 20)       // clear of the raised Create button
                 }
                 .background(Mono.background.ignoresSafeArea())
             }
-            .navigationTitle("Ticket Maker")
+            .navigationTitle("Create")
             .navigationDestination(for: TicketStyle.self) { _ in EditorView().modifier(StandardAppearance()) }
             .onChange(of: shape) { _, _ in expanded = nil }
             .onAppear {
@@ -315,7 +355,7 @@ struct HomeView: View {
                 appeared = true
                 shape = model.settings.defaultStyle.isPortrait ? .vertical : .horizontal
             }
-            .modifier(MonoPage(title: "Ticket Maker"))
+            .modifier(MonoPage(title: "Create"))
         }
     }
 

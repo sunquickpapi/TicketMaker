@@ -124,7 +124,7 @@ struct MovieNightView: View {
         .background(Mono.background.ignoresSafeArea())
         .navigationTitle(group.first.map { $0.showHasEnded ? "How was it?" : "Movie night" } ?? "")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .hidesTabBar()
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()

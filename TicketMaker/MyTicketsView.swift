@@ -49,6 +49,13 @@ struct MyTicketsView: View {
                 path.append(NightRoute(id: id))
                 model.openNight = nil
             }
+            .onChange(of: model.openDiary, initial: true) { _, wanted in
+                guard wanted else { return }
+                path = NavigationPath()
+                segment = .diary
+                pickedSegment = true
+                model.openDiary = false
+            }
             .task {
                 // Open on the Diary when there is nothing coming up but films to look back on.
                 guard !pickedSegment else { return }
